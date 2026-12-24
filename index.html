@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="tokyo">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Divyanshu Kumar — Interactive terminal portfolio. Powered by vanilla HTML, CSS, and JavaScript." />
+  <meta name="theme-color" content="#13141c" />
+  <title>zsh — ~/portfolio | Divyanshu Kumar</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="desktop-stage">
+    <nav class="quick-nav" aria-label="Portfolio sections">
+      <div class="quick-nav-track">
+        <button type="button" class="nav-btn" data-command="whoami">About</button>
+        <button type="button" class="nav-btn" data-command="ls projects/">Projects</button>
+        <button type="button" class="nav-btn" data-command="cat ~/.config/setup.conf">Linux Setup</button>
+        <button type="button" class="nav-btn" data-command="cat ~/.zshrc">Zsh Config</button>
+        <button type="button" class="nav-btn" data-command="cat skills.txt">Skills</button>
+        <button type="button" class="nav-btn" data-command="cat ~/logs.txt">Logs</button>
+        <button type="button" class="nav-btn" data-command="cat ~/roadmap.md">Roadmap</button>
+        <button type="button" class="nav-btn" data-command="cat contact.txt">Contact</button>
+        <span class="nav-divider" aria-hidden="true"></span>
+        <button type="button" class="nav-btn nav-btn-clear" data-command="clear">Clear</button>
+      </div>
+    </nav>
+
+    <div class="terminal-window" role="application" aria-label="Interactive terminal portfolio">
+      <header class="titlebar">
+        <div class="titlebar-left" aria-hidden="true">
+          <span class="term-glyph">&gt;_</span>
+          <span class="session-badge">pts/0</span>
+        </div>
+
+        <h1 class="titlebar-title">
+          <span class="title-shell">zsh</span>
+          <span class="title-sep">—</span>
+          <span class="title-path">~/portfolio</span>
+        </h1>
+
+        <div class="titlebar-controls">
+          <span class="status-pill" aria-hidden="true">
+            <span class="status-dot"></span>
+            <span class="status-text">mint 22 · wayland</span>
+          </span>
+          <button
+            type="button"
+            class="theme-pill"
+            id="btn-theme-cycle"
+            title="Switch terminal theme (or type 'theme')"
+            aria-label="Current theme: Tokyo Night. Click to switch theme."
+          >
+            <span class="theme-dot" aria-hidden="true"></span>
+            <span class="theme-label" id="theme-label">Tokyo Night</span>
+          </button>
+          <button
+            type="button"
+            class="win-btn win-btn-close"
+            id="btn-close-egg"
+            title="Close session"
+            aria-label="Close session button"
+          >
+            <svg width="11" height="11" viewBox="0 0 12 12" fill="none">
+              <path d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <main class="terminal-body" id="terminal-body">
+        <div class="terminal-output" id="terminal-output" aria-live="polite" aria-relevant="additions"></div>
+
+        <form class="prompt-row" id="prompt-form" autocomplete="off" novalidate>
+          <label class="prompt-prefix" for="command-input">
+            <span class="prompt-dir" id="prompt-dir">~/portfolio</span>
+            <span class="prompt-symbol" aria-hidden="true">❯</span>
+          </label>
+          <div class="input-wrapper" id="input-wrapper">
+            <div class="input-mirror" id="input-mirror" aria-hidden="true"><span id="mirror-before"></span><span class="block-cursor" id="block-cursor"></span><span id="mirror-after"></span><span class="ghost-suffix" id="ghost-suffix"></span></div>
+            <input
+              type="text"
+              id="command-input"
+              class="command-input"
+              name="command"
+              spellcheck="false"
+              autocapitalize="none"
+              autocorrect="off"
+              enterkeyhint="go"
+              aria-label="Terminal command input. Press Tab or Right Arrow to accept suggestions, Up or Down arrows for history, Ctrl+L to clear."
+            />
+          </div>
+        </form>
+      </main>
+    </div>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>
