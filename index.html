@@ -15,16 +15,16 @@
   <div class="desktop-stage">
     <nav class="quick-nav" aria-label="Portfolio sections">
       <div class="quick-nav-track">
-        <button type="button" class="nav-btn" data-command="whoami">About</button>
-        <button type="button" class="nav-btn" data-command="ls projects/">Projects</button>
-        <button type="button" class="nav-btn" data-command="cat ~/.config/setup.conf">Linux Setup</button>
-        <button type="button" class="nav-btn" data-command="cat ~/.zshrc">Zsh Config</button>
-        <button type="button" class="nav-btn" data-command="cat skills.txt">Skills</button>
-        <button type="button" class="nav-btn" data-command="cat ~/logs.txt">Logs</button>
-        <button type="button" class="nav-btn" data-command="cat ~/roadmap.md">Roadmap</button>
-        <button type="button" class="nav-btn" data-command="cat contact.txt">Contact</button>
+        <button type="button" class="nav-btn" data-nav="about" data-command="whoami">About</button>
+        <button type="button" class="nav-btn" data-nav="projects" data-command="ls projects/">Projects</button>
+        <button type="button" class="nav-btn" data-nav="setup" data-command="cat ~/.config/setup.conf">Linux Setup</button>
+        <button type="button" class="nav-btn" data-nav="zshrc" data-command="cat ~/.zshrc">Zsh Config</button>
+        <button type="button" class="nav-btn" data-nav="skills" data-command="cat skills.txt">Skills</button>
+        <button type="button" class="nav-btn" data-nav="logs" data-command="cat ~/logs.txt">Logs</button>
+        <button type="button" class="nav-btn" data-nav="roadmap" data-command="cat ~/roadmap.md">Roadmap</button>
+        <button type="button" class="nav-btn" data-nav="contact" data-command="cat contact.txt">Contact</button>
         <span class="nav-divider" aria-hidden="true"></span>
-        <button type="button" class="nav-btn nav-btn-clear" data-command="clear">Clear</button>
+        <button type="button" class="nav-btn nav-btn-clear" data-nav="clear" data-command="clear">Clear</button>
       </div>
     </nav>
 
@@ -38,7 +38,7 @@
         <h1 class="titlebar-title">
           <span class="title-shell">zsh</span>
           <span class="title-sep">—</span>
-          <span class="title-path">~/portfolio</span>
+          <span class="title-path" id="title-path">~/portfolio</span>
         </h1>
 
         <div class="titlebar-controls">

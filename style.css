@@ -217,6 +217,7 @@ body {
   justify-content: center;
   gap: 14px;
   padding: 20px 24px 28px;
+  overflow-x: clip;
 }
 
 /* ---------- Compact Top Navigation Bar ---------- */
@@ -372,19 +373,25 @@ body {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .title-shell {
   color: var(--green);
   font-weight: 600;
+  flex-shrink: 0;
 }
 
 .title-sep {
   color: var(--muted);
+  flex-shrink: 0;
 }
 
 .title-path {
   color: var(--blue);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .titlebar-controls {
@@ -531,6 +538,8 @@ body {
 
 .cmd-output {
   padding-left: 2px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* ---------- Prompt, Block Cursor & zsh-autosuggestions ---------- */
@@ -760,6 +769,8 @@ body {
   line-height: 1.25;
   font-weight: 600;
   white-space: pre;
+  max-width: 100%;
+  overflow-x: auto;
   user-select: none;
   text-shadow: 0 0 18px color-mix(in srgb, var(--green) 16%, transparent);
 }
@@ -1022,9 +1033,10 @@ body {
 
 .bat-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 4px 10px;
   padding: 6px 12px;
   background: var(--bg-elevated);
   border-bottom: 1px solid var(--border);
@@ -1241,6 +1253,11 @@ body {
   background: color-mix(in srgb, var(--bg-elevated) 48%, transparent);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
+  min-width: 0;
+}
+
+.contact-row .term-link {
+  overflow-wrap: anywhere;
 }
 
 .contact-label {
@@ -1307,8 +1324,9 @@ body {
 
 .man-bar {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 12px;
+  gap: 4px 12px;
   color: var(--muted-bright);
   font-weight: 600;
   font-size: 12px;
@@ -1338,11 +1356,13 @@ body {
 .echo-line {
   white-space: pre-wrap;
   word-break: break-word;
+  overflow-wrap: anywhere;
   color: var(--text);
 }
 
 .pre-line {
   white-space: pre;
+  max-width: 100%;
   overflow-x: auto;
 }
 
@@ -1408,6 +1428,7 @@ body {
 .msg-error {
   color: var(--red);
   line-height: 1.7;
+  overflow-wrap: anywhere;
 }
 
 .msg-error .err-cmd {
@@ -1509,12 +1530,13 @@ body {
   }
 
   .mint-ascii {
-    font-size: 10.5px;
+    font-size: clamp(8.5px, 2.7vw, 10.5px);
     line-height: 1.2;
   }
 
   .specs-panel {
-    min-width: 100%;
+    min-width: 0;
+    width: 100%;
   }
 
   .spec-row {

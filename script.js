@@ -18,6 +18,7 @@
   const terminalOutput = document.getElementById('terminal-output');
   const promptForm = document.getElementById('prompt-form');
   const promptDirEl = document.getElementById('prompt-dir');
+  const titlePathEl = document.getElementById('title-path') || document.querySelector('.title-path');
   const inputWrapper = document.getElementById('input-wrapper');
   const commandInput = document.getElementById('command-input');
   const mirrorBefore = document.getElementById('mirror-before');
@@ -48,11 +49,17 @@
     currentThemeIndex = idx;
     const theme = THEMES[idx];
     rootEl.setAttribute('data-theme', theme.id);
-    themeLabelEl.textContent = theme.label;
-    themeCycleBtn.setAttribute('aria-label', `Current theme: ${theme.label}. Click to switch theme.`);
+    if (themeLabelEl) themeLabelEl.textContent = theme.label;
+    if (themeCycleBtn) {
+      themeCycleBtn.setAttribute('aria-label', `Current theme: ${theme.label}. Click to switch theme.`);
+    }
     if (metaThemeColor) {
       metaThemeColor.setAttribute('content', theme.backdrop);
     }
+    // Keep any already-rendered theme picker buttons in sync
+    terminalOutput.querySelectorAll('.theme-option[data-theme-id]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.getAttribute('data-theme-id') === theme.id);
+    });
     if (persist) {
       try {
         localStorage.setItem(THEME_STORAGE_KEY, theme.id);
@@ -72,52 +79,77 @@
     const saved = localStorage.getItem(THEME_STORAGE_KEY);
     if (saved) applyTheme(saved, { persist: false });
   } catch {
-    
+    // Ignore storage errors
   }
-  
+
+  // ------------------------------------------------------------
+  // Filesystem Constants & Session State
+  // ------------------------------------------------------------
   const HOME_ABS = '/home/divyanshu';
   const PORTFOLIO_ABS = '/home/divyanshu/portfolio';
   const PROJECTS_ABS = '/home/divyanshu/portfolio/projects';
+  const PAGE_TITLE_SUFFIX = 'Divyanshu Kumar';
 
   const sessionStart = Date.now();
   let cwdAbs = PORTFOLIO_ABS;
+  let oldPwdAbs = null;
   const history = [];
-  let historyIndex = -1;
+  let historyIndex = 0;
   let draftInput = '';
   let typingTimer = null;
   let typingFlagTimer = null;
   let activeAutoExec = false;
 
-  const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const prefersReducedMotion = window.matchMedia
+    ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    : false;
 
-  function formatPromptDir(absPath = cwdAbs) {
-    if (absPath.startsWith(HOME_ABS)) {
-      return `~${absPath.slice(HOME_ABS.length)}` || '~';
-    }
-    return absPath;
-  }
-
-  function setCwd(absPath) {
-    cwdAbs = absPath;
-    if (promptDirEl) {
-      promptDirEl.textContent = formatPromptDir(cwdAbs);
-    }
+  // ------------------------------------------------------------
+  // Sanitisation & Path Utilities
+  // ------------------------------------------------------------
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   function stripQuotes(s) {
-    if (s.length >= 2) {
-      const first = s[0];
-      const last = s[s.length - 1];
+    const str = String(s);
+    if (str.length >= 2) {
+      const first = str[0];
+      const last = str[str.length - 1];
       if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
-        return s.slice(1, -1);
+        return str.slice(1, -1);
       }
     }
-    return s;
+    return str;
   }
 
-  function resolvePath(rawPath, base = cwdAbs) {
-    let p = stripQuotes(rawPath.trim());
+  function isWithinHome(absPath) {
+    return absPath === HOME_ABS || absPath.startsWith(`${HOME_ABS}/`);
+  }
+
+  function parentDir(absPath) {
+    if (!absPath || absPath === '/') return '/';
+    const idx = absPath.lastIndexOf('/');
+    if (idx <= 0) return '/';
+    return absPath.slice(0, idx);
+  }
+
+  function baseNameOf(absPath) {
+    if (!absPath || absPath === '/') return '/';
+    const idx = absPath.lastIndexOf('/');
+    return absPath.slice(idx + 1);
+  }
+
+  function resolvePath(inputPath, cwd = cwdAbs) {
+    const base = cwd || PORTFOLIO_ABS;
+    let p = stripQuotes(String(inputPath ?? '').trim());
     if (!p) return base;
+
     if (p === '~') return HOME_ABS;
     if (p.startsWith('~/')) {
       p = `${HOME_ABS}/${p.slice(2)}`;
@@ -138,103 +170,52 @@
     return `/${stack.join('/')}`;
   }
 
-  
-  function escapeHtml(str) {
-    return String(str)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
-  }
-
-  function scrollToBottom() {
-    requestAnimationFrame(() => {
-      terminalBody.scrollTop = terminalBody.scrollHeight;
-    });
-  }
-
-  function cmdChip(cmd, label = cmd) {
-    return `<button type="button" class="cmd-chip" data-command="${escapeHtml(cmd)}">${escapeHtml(label)}</button>`;
-  }
-
-  function cliLink(cmd, label = cmd, extraClass = '') {
-    const cls = extraClass ? `cli-link ${extraClass}` : 'cli-link';
-    return `<button type="button" class="${cls}" data-command="${escapeHtml(cmd)}">${escapeHtml(label)}</button>`;
-  }
-
-  function setActiveNav(canonicalCmd) {
-    navButtons.forEach((btn) => {
-      const btnCmd = btn.getAttribute('data-command');
-      const isActive = canonicalCmd && canonicalCmd !== 'clear' && btnCmd === canonicalCmd;
-      btn.classList.toggle('is-active', isActive);
-    });
-  }
-
-  function appendBlock(commandText, outputHtml, { echo = true, dir = formatPromptDir(cwdAbs) } = {}) {
-    const block = document.createElement('section');
-    block.className = 'cmd-block';
-
-    if (echo) {
-      const echoRow = document.createElement('div');
-      echoRow.className = 'cmd-echo';
-      echoRow.innerHTML = `
-        <span class="prompt-prefix" aria-hidden="true">
-          <span class="prompt-dir">${escapeHtml(dir)}</span>
-          <span class="prompt-symbol">❯</span>
-        </span>
-        <span class="cmd-echo-text">${escapeHtml(commandText)}</span>
-      `;
-      block.appendChild(echoRow);
+  function formatPromptDir(absPath = cwdAbs) {
+    if (absPath === HOME_ABS) return '~';
+    if (absPath.startsWith(`${HOME_ABS}/`)) {
+      return `~${absPath.slice(HOME_ABS.length)}`;
     }
+    return absPath || '/';
+  }
 
-    if (outputHtml) {
-      const out = document.createElement('div');
-      out.className = 'cmd-output';
-      out.innerHTML = outputHtml;
-      block.appendChild(out);
+  function formatPathForCwd(targetAbs, cwd = cwdAbs, { isDir = false } = {}) {
+    const suffix = isDir && targetAbs !== '/' ? '/' : '';
+    if (targetAbs === cwd) return '.';
+    if (parentDir(targetAbs) === cwd) {
+      return `${baseNameOf(targetAbs)}${suffix}`;
     }
-
-    terminalOutput.appendChild(block);
-    scrollToBottom();
-  }
-
-  
-  function getSuggestion(value) {
-    if (!value) return '';
-    const lower = value.toLowerCase();
-    const match = AUTOCOMPLETE_COMMANDS.find(
-      (cmd) => cmd.toLowerCase().startsWith(lower) && cmd.length > value.length
-    );
-    return match || '';
-  }
-
-  function syncPromptDisplay({ markTyping = false } = {}) {
-    const val = commandInput.value;
-    const caretPos = typeof commandInput.selectionStart === 'number'
-      ? commandInput.selectionStart
-      : val.length;
-
-    mirrorBefore.textContent = val.slice(0, caretPos);
-    mirrorAfter.textContent = val.slice(caretPos);
-
-    const suggestion = getSuggestion(val);
-    const ghostText = suggestion && caretPos === val.length
-      ? suggestion.slice(val.length)
-      : '';
-    ghostSuffix.textContent = ghostText;
-    blockCursor.classList.toggle('has-char', caretPos < val.length || ghostText.length > 0);
-
-    if (markTyping) {
-      inputWrapper.classList.add('is-typing');
-      clearTimeout(typingFlagTimer);
-      typingFlagTimer = setTimeout(() => {
-        inputWrapper.classList.remove('is-typing');
-      }, 450);
+    const cwdParent = parentDir(cwd);
+    if (isWithinHome(cwdParent) && parentDir(targetAbs) === cwdParent) {
+      return `../${baseNameOf(targetAbs)}${suffix}`;
     }
+    if (cwd === HOME_ABS && targetAbs.startsWith(`${HOME_ABS}/`)) {
+      return `${targetAbs.slice(HOME_ABS.length + 1)}${suffix}`;
+    }
+    return `${formatPromptDir(targetAbs)}${suffix}`;
   }
 
-  
+  function syncTitleAndPrompt() {
+    const displayDir = formatPromptDir(cwdAbs);
+    if (promptDirEl) {
+      promptDirEl.textContent = displayDir;
+    }
+    if (titlePathEl) {
+      titlePathEl.textContent = displayDir;
+    }
+    document.title = `zsh — ${displayDir} | ${PAGE_TITLE_SUFFIX}`;
+  }
+
+  function setCwd(absPath, { recordOld = true } = {}) {
+    if (recordOld && absPath !== cwdAbs) {
+      oldPwdAbs = cwdAbs;
+    }
+    cwdAbs = absPath;
+    syncTitleAndPrompt();
+  }
+
+  // ------------------------------------------------------------
+  // Content Data
+  // ------------------------------------------------------------
   const MINT_LOGO = [
     '  ████████████████████████████  ',
     ' ██                          ██ ',
@@ -346,7 +327,76 @@
     { done: false, text: 'Networking fundamentals (SSH, ports, firewalls)' }
   ];
 
+  // ------------------------------------------------------------
+  // Rendering & UI Helpers
+  // ------------------------------------------------------------
+  function scrollToBottom() {
+    requestAnimationFrame(() => {
+      if (typeof terminalBody.scrollTo === 'function') {
+        terminalBody.scrollTo({
+          top: terminalBody.scrollHeight,
+          behavior: prefersReducedMotion ? 'auto' : 'smooth'
+        });
+      } else {
+        terminalBody.scrollTop = terminalBody.scrollHeight;
+      }
+    });
+  }
 
+  function cmdChip(cmd, label = cmd, attrs = {}) {
+    const extra = Object.entries(attrs)
+      .map(([k, v]) => ` data-${escapeHtml(k)}="${escapeHtml(v)}"`)
+      .join('');
+    return `<button type="button" class="cmd-chip" data-command="${escapeHtml(cmd)}"${extra}>${escapeHtml(label)}</button>`;
+  }
+
+  function cliLink(cmd, label = cmd, extraClass = '', attrs = {}) {
+    const cls = extraClass ? `cli-link ${extraClass}` : 'cli-link';
+    const extra = Object.entries(attrs)
+      .map(([k, v]) => ` data-${escapeHtml(k)}="${escapeHtml(v)}"`)
+      .join('');
+    return `<button type="button" class="${cls}" data-command="${escapeHtml(cmd)}"${extra}>${escapeHtml(label)}</button>`;
+  }
+
+  function setActiveNav(navKey) {
+    navButtons.forEach((btn) => {
+      const btnKey = btn.getAttribute('data-nav');
+      const isActive = Boolean(navKey && navKey !== 'clear' && btnKey === navKey);
+      btn.classList.toggle('is-active', isActive);
+    });
+  }
+
+  function appendBlock(commandText, outputHtml, { echo = true, dir = formatPromptDir(cwdAbs) } = {}) {
+    const block = document.createElement('section');
+    block.className = 'cmd-block';
+
+    if (echo) {
+      const echoRow = document.createElement('div');
+      echoRow.className = 'cmd-echo';
+      echoRow.innerHTML = `
+        <span class="prompt-prefix" aria-hidden="true">
+          <span class="prompt-dir">${escapeHtml(dir)}</span>
+          <span class="prompt-symbol">❯</span>
+        </span>
+        <span class="cmd-echo-text">${escapeHtml(commandText)}</span>
+      `;
+      block.appendChild(echoRow);
+    }
+
+    if (outputHtml) {
+      const out = document.createElement('div');
+      out.className = 'cmd-output';
+      out.innerHTML = outputHtml;
+      block.appendChild(out);
+    }
+
+    terminalOutput.appendChild(block);
+    scrollToBottom();
+  }
+
+  // ------------------------------------------------------------
+  // Section Renderers
+  // ------------------------------------------------------------
   function renderFastfetch() {
     const rows = FASTFETCH_SPECS.map(
       ([k, v]) => `
@@ -372,35 +422,60 @@
     const groups = [
       {
         label: 'portfolio',
-        cmds: [
-          'whoami',
-          'ls projects/',
-          'cat ~/.config/setup.conf',
-          'cat ~/.zshrc',
-          'cat skills.txt',
-          'cat ~/logs.txt',
-          'cat ~/roadmap.md',
-          'cat contact.txt'
+        items: [
+          { label: 'whoami', cmd: 'whoami', nav: 'about' },
+          { label: 'ls projects/', cmd: 'ls projects/', nav: 'projects' },
+          { label: 'cat ~/.config/setup.conf', cmd: 'cat ~/.config/setup.conf', nav: 'setup' },
+          { label: 'cat ~/.zshrc', cmd: 'cat ~/.zshrc', nav: 'zshrc' },
+          { label: 'cat skills.txt', cmd: 'cat skills.txt', nav: 'skills' },
+          { label: 'cat ~/logs.txt', cmd: 'cat ~/logs.txt', nav: 'logs' },
+          { label: 'cat ~/roadmap.md', cmd: 'cat ~/roadmap.md', nav: 'roadmap' },
+          { label: 'cat contact.txt', cmd: 'cat contact.txt', nav: 'contact' }
         ]
       },
       {
         label: 'terminal',
-        cmds: ['fastfetch', 'theme', 'clear']
+        items: [
+          { label: 'fastfetch', cmd: 'fastfetch' },
+          { label: 'theme', cmd: 'theme' },
+          { label: 'clear', cmd: 'clear', nav: 'clear' }
+        ]
       },
       {
         label: 'shell',
-        cmds: ['ls', 'cd projects/', 'pwd', 'uname -a', 'history', 'man divyanshu', 'date', 'uptime', 'echo hello']
+        items: [
+          { label: 'ls', cmd: 'ls' },
+          { label: 'cd projects/', cmd: 'cd projects/', vfsVerb: 'cd', vfsTarget: PROJECTS_ABS },
+          { label: 'pwd', cmd: 'pwd' },
+          { label: 'uname -a', cmd: 'uname -a' },
+          { label: 'history', cmd: 'history' },
+          { label: 'man divyanshu', cmd: 'man divyanshu' },
+          { label: 'date', cmd: 'date' },
+          { label: 'uptime', cmd: 'uptime' },
+          { label: 'echo hello', cmd: 'echo hello' }
+        ]
       },
       {
         label: 'extras',
-        cmds: ['nvim', 'nf']
+        items: [
+          { label: 'nvim', cmd: 'nvim' },
+          { label: 'nf', cmd: 'nf' }
+        ]
       }
     ];
 
     const rows = groups.map((g) => `
       <div class="help-cli-row">
         <span class="help-cli-label">${escapeHtml(g.label)}</span>
-        <div class="help-cli-cmds">${g.cmds.map((c) => cliLink(c)).join('')}</div>
+        <div class="help-cli-cmds">${g.items.map((item) => {
+          const attrs = {};
+          if (item.nav) attrs['nav-action'] = item.nav;
+          if (item.vfsVerb && item.vfsTarget) {
+            attrs['vfs-verb'] = item.vfsVerb;
+            attrs['vfs-target'] = item.vfsTarget;
+          }
+          return cliLink(item.cmd, item.label, '', attrs);
+        }).join('')}</div>
       </div>
     `).join('');
 
@@ -434,30 +509,39 @@
     </svg>`;
   }
 
-  function renderProjects() {
-    const items = PROJECTS.map((p) => {
-      const gitClass = p.git.includes('*') ? 'eza-git status-mod' : 'eza-git';
-      return `
-        <article class="eza-entry">
-          <div class="eza-line">
-            <span class="eza-perms"><span class="perm-d">d</span><span class="perm-r">r</span><span class="perm-w">w</span><span class="perm-x">x</span><span class="perm-r">r</span>-<span class="perm-x">x</span><span class="perm-r">r</span>-<span class="perm-x">x</span></span>
-            <span class="${gitClass}">${escapeHtml(p.git)}</span>
-            <a class="eza-name" href="${escapeHtml(p.url)}" target="_blank" rel="noopener noreferrer">
-              <span class="eza-icon">${projectIcon(p.kind)}</span>
-              <span>${escapeHtml(p.name)}/</span>
-            </a>
-          </div>
-          <p class="eza-desc">${escapeHtml(p.desc)}</p>
-          <div class="eza-footer">
-            <span class="eza-tag">${escapeHtml(p.lang)}</span>
-            <a class="term-link" href="${escapeHtml(p.url)}" target="_blank" rel="noopener noreferrer">↗ ${escapeHtml(p.urlLabel)}</a>
-          </div>
-        </article>
-      `;
-    }).join('');
+  function renderProjectCard(p) {
+    const gitClass = p.git.includes('*') ? 'eza-git status-mod' : 'eza-git';
+    return `
+      <article class="eza-entry">
+        <div class="eza-line">
+          <span class="eza-perms"><span class="perm-d">d</span><span class="perm-r">r</span><span class="perm-w">w</span><span class="perm-x">x</span><span class="perm-r">r</span>-<span class="perm-x">x</span><span class="perm-r">r</span>-<span class="perm-x">x</span></span>
+          <span class="${gitClass}">${escapeHtml(p.git)}</span>
+          <a class="eza-name" href="${escapeHtml(p.url)}" target="_blank" rel="noopener noreferrer">
+            <span class="eza-icon">${projectIcon(p.kind)}</span>
+            <span>${escapeHtml(p.name)}/</span>
+          </a>
+        </div>
+        <p class="eza-desc">${escapeHtml(p.desc)}</p>
+        <div class="eza-footer">
+          <span class="eza-tag">${escapeHtml(p.lang)}</span>
+          <a class="term-link" href="${escapeHtml(p.url)}" target="_blank" rel="noopener noreferrer">↗ ${escapeHtml(p.urlLabel)}</a>
+        </div>
+      </article>
+    `;
+  }
+
+  function renderProjects({ showAll = false } = {}) {
+    const items = PROJECTS.map(renderProjectCard).join('');
+    const hiddenRow = showAll
+      ? `<div class="ls-row" style="margin-bottom:8px;">
+           ${cliLink('ls', './', 'is-hidden', { 'vfs-verb': 'ls', 'vfs-target': PROJECTS_ABS })}
+           ${cliLink('cd ..', '../', 'is-hidden', { 'vfs-verb': 'cd', 'vfs-target': PORTFOLIO_ABS })}
+         </div>`
+      : '';
 
     return `
       <div class="eza-meta">$ eza --icons --git -l projects/ &nbsp;·&nbsp; ${PROJECTS.length} directories</div>
+      ${hiddenRow}
       <div class="eza-list">${items}</div>
     `;
   }
@@ -583,13 +667,16 @@
     `;
   }
 
-  function renderHistory() {
+  function renderHistory(limit = null) {
     if (history.length === 0) {
       return `<div class="c-muted">No commands in history yet.</div>`;
     }
-    const rows = history.map((cmd, idx) => `
+    const start = limit !== null && limit >= 0
+      ? Math.max(0, history.length - limit)
+      : 0;
+    const rows = history.slice(start).map((cmd, idx) => `
       <div class="history-row">
-        <span class="history-num">${idx + 1}</span>
+        <span class="history-num">${start + idx + 1}</span>
         <span>${escapeHtml(cmd)}</span>
       </div>
     `).join('');
@@ -622,10 +709,10 @@
           <div class="man-heading">SEE ALSO</div>
           <div class="man-body">
             <div class="help-cli-cmds">
-              ${cliLink('whoami')}
-              ${cliLink('ls projects/')}
-              ${cliLink('cat ~/.zshrc')}
-              ${cliLink('cat contact.txt')}
+              ${cliLink('whoami', 'whoami', '', { 'nav-action': 'about' })}
+              ${cliLink('ls projects/', 'ls projects/', '', { 'nav-action': 'projects' })}
+              ${cliLink('cat ~/.zshrc', 'cat ~/.zshrc', '', { 'nav-action': 'zshrc' })}
+              ${cliLink('cat contact.txt', 'cat contact.txt', '', { 'nav-action': 'contact' })}
             </div>
           </div>
         </div>
@@ -675,7 +762,7 @@
     return `<div class="pre-line"> ${timeStr} up ${upStr},  1 user,  load average: 0.08, 0.05, 0.01</div>`;
   }
 
-  function renderThemePicker(message = '') {
+  function renderThemePicker(message = '', { isError = false } = {}) {
     const buttons = THEMES.map((t, idx) => `
       <button
         type="button"
@@ -688,473 +775,979 @@
       </button>
     `).join('');
 
+    const msgClass = isError ? 'msg-error' : 'c-green';
     return `
       <div class="info-panel">
-        <div class="section-label">Color Themes</div>
-        ${message ? `<div class="c-green" style="margin-bottom:6px;">${escapeHtml(message)}</div>` : ''}
+        <div class="section-label">Color Themes (dark &amp; light)</div>
+        ${message ? `<div class="${msgClass}" style="margin-bottom:6px;">${escapeHtml(message)}</div>` : ''}
         <div class="theme-picker">${buttons}</div>
       </div>
     `;
   }
 
-  
-  const VFS_DIRS = new Set([
-    '/',
-    HOME_ABS,
-    `${HOME_ABS}/.config`,
-    PORTFOLIO_ABS,
-    PROJECTS_ABS
-  ]);
-
-  const VFS_FILES = {
-    [`${HOME_ABS}/.zshrc`]: { canonical: 'cat ~/.zshrc', render: renderZshrc },
-    [`${HOME_ABS}/.config/setup.conf`]: { canonical: 'cat ~/.config/setup.conf', render: renderConfig },
-    [`${HOME_ABS}/logs.txt`]: { canonical: 'cat ~/logs.txt', render: renderLogs },
-    [`${HOME_ABS}/roadmap.md`]: { canonical: 'cat ~/roadmap.md', render: renderRoadmap },
-    [`${PORTFOLIO_ABS}/skills.txt`]: { canonical: 'cat skills.txt', render: renderSkills },
-    [`${PORTFOLIO_ABS}/contact.txt`]: { canonical: 'cat contact.txt', render: renderContact },
-    [`${PORTFOLIO_ABS}/logs.txt`]: { canonical: 'cat ~/logs.txt', render: renderLogs },
-    [`${PORTFOLIO_ABS}/roadmap.md`]: { canonical: 'cat ~/roadmap.md', render: renderRoadmap }
+  // ------------------------------------------------------------
+  // Virtual Filesystem Tree (Single Source of Truth)
+  // ------------------------------------------------------------
+  const VFS = {
+    '/': { type: 'dir', perms: 'drwxr-xr-x', size: '4.0K', protected: true, children: ['home'] },
+    '/home': { type: 'dir', perms: 'drwxr-xr-x', size: '4.0K', protected: true, children: ['divyanshu'] },
+    [HOME_ABS]: {
+      type: 'dir',
+      perms: 'drwxr-xr-x',
+      size: '4.0K',
+      children: ['.config', '.zshrc', 'logs.txt', 'roadmap.md', 'portfolio']
+    },
+    [`${HOME_ABS}/.config`]: {
+      type: 'dir',
+      perms: 'drwxr-xr-x',
+      size: '4.0K',
+      children: ['setup.conf']
+    },
+    [`${HOME_ABS}/.config/setup.conf`]: {
+      type: 'file',
+      perms: '-rw-r--r--',
+      size: '512B',
+      nav: 'setup',
+      render: renderConfig
+    },
+    [`${HOME_ABS}/.zshrc`]: {
+      type: 'file',
+      perms: '-rw-r--r--',
+      size: '1.2K',
+      nav: 'zshrc',
+      render: renderZshrc
+    },
+    [`${HOME_ABS}/logs.txt`]: {
+      type: 'file',
+      perms: '-rw-r--r--',
+      size: '1.1K',
+      nav: 'logs',
+      render: renderLogs
+    },
+    [`${HOME_ABS}/roadmap.md`]: {
+      type: 'file',
+      perms: '-rw-r--r--',
+      size: '240B',
+      nav: 'roadmap',
+      render: renderRoadmap
+    },
+    [PORTFOLIO_ABS]: {
+      type: 'dir',
+      perms: 'drwxr-xr-x',
+      size: '4.0K',
+      children: ['projects', 'skills.txt', 'logs.txt', 'roadmap.md', 'contact.txt']
+    },
+    [`${PORTFOLIO_ABS}/skills.txt`]: {
+      type: 'file',
+      perms: '-rw-r--r--',
+      size: '380B',
+      nav: 'skills',
+      render: renderSkills
+    },
+    [`${PORTFOLIO_ABS}/logs.txt`]: {
+      type: 'file',
+      perms: '-rw-r--r--',
+      size: '1.1K',
+      nav: 'logs',
+      render: renderLogs
+    },
+    [`${PORTFOLIO_ABS}/roadmap.md`]: {
+      type: 'file',
+      perms: '-rw-r--r--',
+      size: '240B',
+      nav: 'roadmap',
+      render: renderRoadmap
+    },
+    [`${PORTFOLIO_ABS}/contact.txt`]: {
+      type: 'file',
+      perms: '-rw-r--r--',
+      size: '210B',
+      nav: 'contact',
+      render: renderContact
+    },
+    [PROJECTS_ABS]: {
+      type: 'dir',
+      perms: 'drwxr-xr-x',
+      size: '4.0K',
+      nav: 'projects',
+      children: PROJECTS.map((p) => p.name)
+    }
   };
 
-  const DIR_ENTRIES = {
-    [HOME_ABS]: [
-      { name: '.config/', cmd: 'ls ~/.config', perms: 'drwxr-xr-x', size: '4.0K', kind: 'dir', hidden: true },
-      { name: '.zshrc', cmd: 'cat ~/.zshrc', perms: '-rw-r--r--', size: '1.2K', kind: 'file', hidden: true },
-      { name: 'logs.txt', cmd: 'cat ~/logs.txt', perms: '-rw-r--r--', size: '1.1K', kind: 'file', hidden: false },
-      { name: 'roadmap.md', cmd: 'cat ~/roadmap.md', perms: '-rw-r--r--', size: '240B', kind: 'file', hidden: false },
-      { name: 'portfolio/', cmd: 'cd ~', perms: 'drwxr-xr-x', size: '4.0K', kind: 'dir', hidden: false }
-    ],
-    [`${HOME_ABS}/.config`]: [
-      { name: 'setup.conf', cmd: 'cat ~/.config/setup.conf', perms: '-rw-r--r--', size: '512B', kind: 'file', hidden: false }
-    ],
-    [PORTFOLIO_ABS]: [
-      { name: '.', cmd: 'ls', perms: 'drwxr-xr-x', size: '4.0K', kind: 'dir', hidden: true },
-      { name: '..', cmd: 'cd ~', perms: 'drwxr-xr-x', size: '4.0K', kind: 'dir', hidden: true },
-      { name: '.config/', cmd: 'ls ~/.config', perms: 'drwxr-xr-x', size: '4.0K', kind: 'dir', hidden: true },
-      { name: '.zshrc', cmd: 'cat ~/.zshrc', perms: '-rw-r--r--', size: '1.2K', kind: 'file', hidden: true },
-      { name: 'projects/', cmd: 'cd projects/', perms: 'drwxr-xr-x', size: '4.0K', kind: 'dir', hidden: false },
-      { name: 'skills.txt', cmd: 'cat skills.txt', perms: '-rw-r--r--', size: '380B', kind: 'file', hidden: false },
-      { name: 'logs.txt', cmd: 'cat ~/logs.txt', perms: '-rw-r--r--', size: '1.1K', kind: 'file', hidden: false },
-      { name: 'roadmap.md', cmd: 'cat ~/roadmap.md', perms: '-rw-r--r--', size: '240B', kind: 'file', hidden: false },
-      { name: 'contact.txt', cmd: 'cat contact.txt', perms: '-rw-r--r--', size: '210B', kind: 'file', hidden: false }
-    ]
-  };
+  PROJECTS.forEach((p) => {
+    const dirPath = `${PROJECTS_ABS}/${p.name}`;
+    VFS[dirPath] = {
+      type: 'dir',
+      perms: 'drwxr-xr-x',
+      size: '4.0K',
+      nav: 'projects',
+      children: ['README.md']
+    };
+    VFS[`${dirPath}/README.md`] = {
+      type: 'file',
+      perms: '-rw-r--r--',
+      size: '320B',
+      nav: 'projects',
+      render: () => renderProjectCard(p)
+    };
+  });
 
-  function renderDirEntries(entries, { showAll = false, long = false } = {}) {
-    const visible = entries.filter((e) => showAll || !e.hidden);
-    if (visible.length === 0) return '';
+  function resolveNavCommand(navKey, cwd = cwdAbs) {
+    switch (navKey) {
+      case 'about':
+        return 'whoami';
+      case 'projects':
+        if (cwd === PROJECTS_ABS) return 'ls';
+        if (cwd === PORTFOLIO_ABS) return 'ls projects/';
+        return 'ls ~/portfolio/projects/';
+      case 'setup':
+        return `cat ${formatPathForCwd(`${HOME_ABS}/.config/setup.conf`, cwd)}`;
+      case 'zshrc':
+        return `cat ${formatPathForCwd(`${HOME_ABS}/.zshrc`, cwd)}`;
+      case 'skills':
+        return `cat ${formatPathForCwd(`${PORTFOLIO_ABS}/skills.txt`, cwd)}`;
+      case 'logs':
+        return VFS[`${cwd}/logs.txt`] ? 'cat logs.txt' : 'cat ~/logs.txt';
+      case 'roadmap':
+        return VFS[`${cwd}/roadmap.md`] ? 'cat roadmap.md' : 'cat ~/roadmap.md';
+      case 'contact':
+        return `cat ${formatPathForCwd(`${PORTFOLIO_ABS}/contact.txt`, cwd)}`;
+      case 'clear':
+        return 'clear';
+      default:
+        return null;
+    }
+  }
+
+  function renderDirEntries(dirAbs, { showAll = false, long = false } = {}) {
+    const node = VFS[dirAbs];
+    if (!node || node.type !== 'dir') return '';
+
+    const entries = [];
+    if (showAll) {
+      entries.push({
+        name: '.',
+        abs: dirAbs,
+        verb: 'ls',
+        perms: 'drwxr-xr-x',
+        size: '4.0K',
+        kind: 'dir',
+        hidden: true
+      });
+      entries.push({
+        name: '..',
+        abs: parentDir(dirAbs),
+        verb: 'cd',
+        perms: 'drwxr-xr-x',
+        size: '4.0K',
+        kind: 'dir',
+        hidden: true
+      });
+    }
+
+    for (const childName of node.children) {
+      const childAbs = dirAbs === '/' ? `/${childName}` : `${dirAbs}/${childName}`;
+      const childNode = VFS[childAbs];
+      if (!childNode) continue;
+      const hidden = childName.startsWith('.');
+      if (!showAll && hidden) continue;
+      const isDir = childNode.type === 'dir';
+      entries.push({
+        name: isDir ? `${childName}/` : childName,
+        abs: childAbs,
+        verb: isDir ? 'cd' : 'cat',
+        perms: childNode.perms,
+        size: childNode.size,
+        kind: childNode.type,
+        hidden
+      });
+    }
+
+    if (entries.length === 0) return '';
+
+    const buildEntryLink = (e) => {
+      const cls = e.hidden ? 'is-hidden' : e.kind === 'dir' ? 'is-dir' : 'is-file';
+      const targetStr = e.name === '.'
+        ? '.'
+        : e.name === '..'
+          ? '..'
+          : formatPathForCwd(e.abs, cwdAbs, { isDir: e.kind === 'dir' });
+      const cmd = e.verb === 'ls' ? 'ls' : `${e.verb} ${targetStr}`;
+      return cliLink(cmd, e.name, cls, {
+        'vfs-verb': e.verb,
+        'vfs-target': e.abs
+      });
+    };
 
     if (long) {
-      const rows = visible.map((e) => {
-        const cls = e.hidden ? 'is-hidden' : e.kind === 'dir' ? 'is-dir' : 'is-file';
-        return `
-          <div class="ls-long-row">
-            <span class="ls-meta">${e.perms}</span>
-            <span class="ls-meta ls-owner">divyanshu</span>
-            <span class="ls-meta">${e.size}</span>
-            <span>${cliLink(e.cmd, e.name, cls)}</span>
-          </div>
-        `;
-      }).join('');
+      const rows = entries.map((e) => `
+        <div class="ls-long-row">
+          <span class="ls-meta">${escapeHtml(e.perms)}</span>
+          <span class="ls-meta ls-owner">divyanshu</span>
+          <span class="ls-meta">${escapeHtml(e.size)}</span>
+          <span>${buildEntryLink(e)}</span>
+        </div>
+      `).join('');
       return `<div class="ls-long">${rows}</div>`;
     }
 
-    return `<div class="ls-row">${visible.map((e) => {
-      const cls = e.hidden ? 'is-hidden' : e.kind === 'dir' ? 'is-dir' : 'is-file';
-      return cliLink(e.cmd, e.name, cls);
-    }).join('')}</div>`;
+    return `<div class="ls-row">${entries.map(buildEntryLink).join('')}</div>`;
   }
 
-  
+  // ------------------------------------------------------------
+  // Shell Lexer & Operator Parser
+  // ------------------------------------------------------------
+  function findHtmlTagEnd(input, ltIndex) {
+    // Only treat as an HTML/XML tag if '<' is immediately followed by a letter, '!', or '/'
+    const next = input[ltIndex + 1];
+    if (!next || !/[a-zA-Z!/]/.test(next)) return -1;
+    let quote = null;
+    for (let i = ltIndex + 1; i < input.length; i++) {
+      const ch = input[i];
+      if (quote) {
+        if (ch === quote) quote = null;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '>') {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  function parseShellLine(rawInput) {
+    const trimmed = String(rawInput ?? '').trim();
+    if (!trimmed) return { segments: [], error: null, unsupported: null };
+
+    // Pre-scan for HTML tag closing '>' indices outside quotes so
+    // `echo <script>alert(1)</script>` and `echo <b>test</b>` stay literal text
+    const literalGtIndices = new Set();
+    let scanQuote = null;
+    for (let i = 0; i < trimmed.length; i++) {
+      const ch = trimmed[i];
+      if (scanQuote) {
+        if (scanQuote === '"' && ch === '\\' && i + 1 < trimmed.length) {
+          i += 1;
+        } else if (ch === scanQuote) {
+          scanQuote = null;
+        }
+        continue;
+      }
+      if (ch === '\\' && i + 1 < trimmed.length) {
+        i += 1;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        scanQuote = ch;
+        continue;
+      }
+      if (ch === '<') {
+        const gtIdx = findHtmlTagEnd(trimmed, i);
+        if (gtIdx !== -1) {
+          literalGtIndices.add(gtIdx);
+        }
+      }
+    }
+
+    const segments = [];
+    let tokens = [];
+    let current = null; // { value: string, quote: 'none' | 'single' | 'double', parts: Array<{text, expand}> }
+    let inQuote = null;
+
+    function startToken() {
+      if (!current) {
+        current = { value: '', parts: [] };
+      }
+    }
+
+    function pushPart(text, expand) {
+      startToken();
+      current.value += text;
+      const last = current.parts[current.parts.length - 1];
+      if (last && last.expand === expand) {
+        last.text += text;
+      } else {
+        current.parts.push({ text, expand });
+      }
+    }
+
+    function flushToken() {
+      if (current !== null) {
+        tokens.push(current);
+        current = null;
+      }
+    }
+
+    function flushSegment(op) {
+      flushToken();
+      if (tokens.length === 0) {
+        if (op === '&&') {
+          return `zsh: parse error near '&&'`;
+        }
+        return null;
+      }
+      segments.push({ tokens, op });
+      tokens = [];
+      return null;
+    }
+
+    for (let i = 0; i < trimmed.length; i++) {
+      const ch = trimmed[i];
+
+      if (inQuote === "'") {
+        if (ch === "'") {
+          inQuote = null;
+        } else {
+          pushPart(ch, false);
+        }
+        continue;
+      }
+
+      if (inQuote === '"') {
+        if (ch === '\\' && i + 1 < trimmed.length) {
+          const next = trimmed[i + 1];
+          if (next === '"' || next === '\\' || next === '$' || next === '`') {
+            pushPart(next, false);
+            i += 1;
+          } else {
+            pushPart(ch, true);
+          }
+        } else if (ch === '"') {
+          inQuote = null;
+        } else {
+          pushPart(ch, true);
+        }
+        continue;
+      }
+
+      // Unquoted context
+      if (ch === '\\' && i + 1 < trimmed.length) {
+        pushPart(trimmed[i + 1], false);
+        i += 1;
+        continue;
+      }
+
+      if (ch === "'" || ch === '"') {
+        startToken();
+        inQuote = ch;
+        continue;
+      }
+
+      if (/\s/.test(ch)) {
+        flushToken();
+        continue;
+      }
+
+      if (ch === ';') {
+        const err = flushSegment(';');
+        if (err) return { segments: [], error: err, unsupported: null };
+        continue;
+      }
+
+      if (ch === '&' && trimmed[i + 1] === '&') {
+        const err = flushSegment('&&');
+        if (err) return { segments: [], error: err, unsupported: null };
+        i += 1;
+        continue;
+      }
+
+      if (ch === '|') {
+        const op = trimmed[i + 1] === '|' ? '||' : '|';
+        return { segments: [], error: null, unsupported: op };
+      }
+
+      if (ch === '>' && !literalGtIndices.has(i)) {
+        const op = trimmed[i + 1] === '>' ? '>>' : '>';
+        return { segments: [], error: null, unsupported: op };
+      }
+
+      pushPart(ch, true);
+    }
+
+    if (inQuote) {
+      return { segments: [], error: `zsh: parse error: unmatched ${inQuote}`, unsupported: null };
+    }
+
+    flushToken();
+    if (tokens.length > 0) {
+      segments.push({ tokens, op: null });
+    } else if (segments.length > 0 && segments[segments.length - 1].op === '&&') {
+      return { segments: [], error: `zsh: parse error near '&&'`, unsupported: null };
+    }
+
+    return { segments, error: null, unsupported: null };
+  }
+
+  function expandEnvVars(str) {
+    const vars = {
+      SHELL: '/usr/bin/zsh',
+      USER: 'divyanshu',
+      HOME: HOME_ABS,
+      PWD: cwdAbs,
+      OLDPWD: oldPwdAbs || cwdAbs
+    };
+    return str.replace(/\$(SHELL|USER|HOME|PWD|OLDPWD)\b/g, (_, name) => vars[name]);
+  }
+
+  // ------------------------------------------------------------
+  // Command Handlers (return { ok: boolean, html: string, clear?: boolean, nav?: string | null })
+  // ------------------------------------------------------------
   function handleLs(args, cmdName) {
     let showAll = false;
     let long = cmdName === 'll';
+    let endOfFlags = false;
     const targets = [];
 
     for (const token of args) {
-      if (token.startsWith('-') && token.length > 1) {
-        if (token.includes('a')) showAll = true;
-        if (token.includes('l')) long = true;
+      if (!endOfFlags && token === '--') {
+        endOfFlags = true;
+        continue;
+      }
+      if (!endOfFlags && token === '--all') {
+        showAll = true;
+        continue;
+      }
+      if (!endOfFlags && token === '--long') {
+        long = true;
+        continue;
+      }
+      if (!endOfFlags && token.startsWith('-') && token.length > 1) {
+        for (const flag of token.slice(1)) {
+          if (flag === 'a') showAll = true;
+          else if (flag === 'l') long = true;
+          else if (flag === 'h' || flag === 'F' || flag === '1') {
+            // Accepted harmless formatting flags
+          } else {
+            return {
+              ok: false,
+              html: `<div class="msg-error">ls: invalid option -- '<span class="err-cmd">${escapeHtml(flag)}</span>'</div>`
+            };
+          }
+        }
       } else {
         targets.push(token);
       }
     }
 
-    
+    function renderSingleTarget(resolved, rawLabel) {
+      if (!isWithinHome(resolved)) {
+        if (VFS[resolved]) {
+          return {
+            ok: false,
+            html: `<div class="msg-error">ls: cannot open directory '<span class="err-cmd">${escapeHtml(rawLabel)}</span>': Permission denied</div>`
+          };
+        }
+        return {
+          ok: false,
+          html: `<div class="msg-error">ls: cannot access '<span class="err-cmd">${escapeHtml(rawLabel)}</span>': No such file or directory</div>`
+        };
+      }
+
+      const node = VFS[resolved];
+      if (!node) {
+        return {
+          ok: false,
+          html: `<div class="msg-error">ls: cannot access '<span class="err-cmd">${escapeHtml(rawLabel)}</span>': No such file or directory</div>`
+        };
+      }
+
+      if (resolved === PROJECTS_ABS) {
+        return {
+          ok: true,
+          nav: 'projects',
+          html: renderProjects({ showAll })
+        };
+      }
+
+      if (node.type === 'dir') {
+        return {
+          ok: true,
+          nav: node.nav || undefined,
+          html: renderDirEntries(resolved, { showAll, long })
+        };
+      }
+
+      // Single file target
+      const fileLabel = baseNameOf(resolved);
+      const targetStr = formatPathForCwd(resolved, cwdAbs);
+      const link = cliLink(`cat ${targetStr}`, fileLabel, 'is-file', {
+        'vfs-verb': 'cat',
+        'vfs-target': resolved
+      });
+
+      if (long) {
+        return {
+          ok: true,
+          html: `<div class="ls-long"><div class="ls-long-row">
+            <span class="ls-meta">${escapeHtml(node.perms)}</span>
+            <span class="ls-meta ls-owner">divyanshu</span>
+            <span class="ls-meta">${escapeHtml(node.size)}</span>
+            <span>${link}</span>
+          </div></div>`
+        };
+      }
+      return { ok: true, html: `<div class="ls-row">${link}</div>` };
+    }
+
     if (targets.length === 0) {
-      if (cwdAbs === PROJECTS_ABS) {
-        setActiveNav('ls projects/');
-        return renderProjects();
+      return renderSingleTarget(cwdAbs, '.');
+    }
+
+    if (targets.length === 1) {
+      const resolved = resolvePath(targets[0]);
+      return renderSingleTarget(resolved, targets[0]);
+    }
+
+    let allOk = true;
+    const chunks = targets.map((rawTarget) => {
+      const resolved = resolvePath(rawTarget);
+      const res = renderSingleTarget(resolved, rawTarget);
+      if (!res.ok) {
+        allOk = false;
+        return res.html;
       }
-      if (cmdName === 'll' && cwdAbs === PORTFOLIO_ABS && !showAll) {
-        setActiveNav('ls projects/');
-        return renderProjects();
+      if (VFS[resolved] && VFS[resolved].type === 'dir') {
+        return `<div class="c-muted" style="margin-top:4px;">${escapeHtml(rawTarget)}:</div>${res.html}`;
       }
-      return renderDirEntries(DIR_ENTRIES[cwdAbs] || [], { showAll, long });
-    }
+      return res.html;
+    });
 
-    const rawTarget = targets[0];
-    const resolved = resolvePath(rawTarget);
-
-    if (resolved === PROJECTS_ABS) {
-      setActiveNav('ls projects/');
-      return renderProjects();
-    }
-
-    if (resolved === '/') {
-      return `<div class="msg-error">ls: cannot open directory '/': Permission denied</div>`;
-    }
-
-    if (VFS_DIRS.has(resolved)) {
-      return renderDirEntries(DIR_ENTRIES[resolved] || [], { showAll, long });
-    }
-
-    if (VFS_FILES[resolved]) {
-      const baseName = rawTarget.split('/').filter(Boolean).pop() || rawTarget;
-      return `<div>${escapeHtml(baseName)}</div>`;
-    }
-
-    return `<div class="msg-error">ls: cannot access '<span class="err-cmd">${escapeHtml(rawTarget)}</span>': No such file or directory</div>`;
+    return { ok: allOk, html: chunks.join('') };
   }
 
   function handleCat(args) {
-    if (args.length === 0) {
-      return `<div class="msg-error">usage: cat &lt;file&gt;</div>`;
-    }
+    let endOfFlags = false;
+    const targets = [];
 
-    const rawTarget = args[0];
-    const resolved = resolvePath(rawTarget);
-
-    if (VFS_DIRS.has(resolved)) {
-      if (resolved === `${HOME_ABS}/.config`) {
-        return `<div class="msg-error">cat: <span class="err-cmd">${escapeHtml(rawTarget)}</span>: Is a directory<br/><span class="c-muted">Try</span> ${cliLink('cat ~/.config/setup.conf')} <span class="c-muted">or</span> ${cliLink('ls ~/.config')}</div>`;
+    for (const token of args) {
+      if (!endOfFlags && token === '--') {
+        endOfFlags = true;
+        continue;
       }
-      return `<div class="msg-error">cat: <span class="err-cmd">${escapeHtml(rawTarget)}</span>: Is a directory</div>`;
+      if (!endOfFlags && token.startsWith('-') && token.length > 1) {
+        // Gracefully ignore standard read-only display flags like -n, -b, -s, -A, -E, -T
+        continue;
+      }
+      targets.push(token);
     }
 
-    const file = VFS_FILES[resolved];
-    if (file) {
-      if (file.canonical) setActiveNav(file.canonical);
-      return file.render();
+    if (targets.length === 0) {
+      return { ok: false, html: `<div class="msg-error">usage: cat &lt;file&gt;</div>` };
     }
 
-    return `<div class="msg-error">cat: <span class="err-cmd">${escapeHtml(rawTarget)}</span>: No such file or directory</div>`;
+    let allOk = true;
+    let lastNav;
+    const parts = [];
+
+    for (const rawTarget of targets) {
+      const resolved = resolvePath(rawTarget);
+      const node = VFS[resolved];
+
+      if (!isWithinHome(resolved)) {
+        allOk = false;
+        if (node) {
+          parts.push(`<div class="msg-error">cat: <span class="err-cmd">${escapeHtml(rawTarget)}</span>: Permission denied</div>`);
+        } else {
+          parts.push(`<div class="msg-error">cat: <span class="err-cmd">${escapeHtml(rawTarget)}</span>: No such file or directory</div>`);
+        }
+        continue;
+      }
+
+      if (!node) {
+        allOk = false;
+        parts.push(`<div class="msg-error">cat: <span class="err-cmd">${escapeHtml(rawTarget)}</span>: No such file or directory</div>`);
+        continue;
+      }
+
+      if (node.type === 'dir') {
+        allOk = false;
+        if (resolved === `${HOME_ABS}/.config`) {
+          const confCmd = `cat ${formatPathForCwd(`${HOME_ABS}/.config/setup.conf`, cwdAbs)}`;
+          const lsCmd = `ls ${formatPathForCwd(resolved, cwdAbs, { isDir: true })}`;
+          parts.push(`<div class="msg-error">cat: <span class="err-cmd">${escapeHtml(rawTarget)}</span>: Is a directory<br/><span class="c-muted">Try</span> ${cliLink(confCmd, confCmd, '', { 'nav-action': 'setup' })} <span class="c-muted">or</span> ${cliLink(lsCmd, lsCmd, '', { 'vfs-verb': 'ls', 'vfs-target': resolved })}</div>`);
+        } else {
+          parts.push(`<div class="msg-error">cat: <span class="err-cmd">${escapeHtml(rawTarget)}</span>: Is a directory</div>`);
+        }
+        continue;
+      }
+
+      if (node.nav) lastNav = node.nav;
+      parts.push(node.render());
+    }
+
+    return { ok: allOk, nav: lastNav, html: parts.join('<div style="height:12px;"></div>') };
   }
 
   function handleCd(args, originAbs) {
+    if (args.length > 1) {
+      return { ok: false, html: `<div class="msg-error">cd: too many arguments</div>` };
+    }
+
     if (args.length === 0 || args[0] === '~' || args[0] === '~/') {
-      setCwd(PORTFOLIO_ABS);
-      setActiveNav(null);
-      return '';
+      setCwd(HOME_ABS);
+      return { ok: true, nav: null, html: '' };
     }
 
     const rawTarget = args[0];
+
+    if (rawTarget === '-') {
+      if (!oldPwdAbs) {
+        return { ok: false, html: `<div class="msg-error">cd: OLDPWD not set</div>` };
+      }
+      const nextDir = oldPwdAbs;
+      setCwd(nextDir);
+      return { ok: true, nav: null, html: `<div class="c-muted">${escapeHtml(formatPromptDir(nextDir))}</div>` };
+    }
+
     const resolved = resolvePath(rawTarget, originAbs);
 
-    if (resolved === '/') {
-      return `<div class="msg-error">cd: /: Permission denied</div>`;
+    if (!isWithinHome(resolved)) {
+      return {
+        ok: false,
+        html: `<div class="msg-error">cd: permission denied: <span class="err-cmd">${escapeHtml(rawTarget)}</span></div>`
+      };
     }
 
-    if (resolved === PORTFOLIO_ABS) {
-      setCwd(PORTFOLIO_ABS);
-      setActiveNav(null);
-      return '';
+    const node = VFS[resolved];
+    if (!node) {
+      return {
+        ok: false,
+        html: `<div class="msg-error">cd: no such file or directory: <span class="err-cmd">${escapeHtml(rawTarget)}</span></div>`
+      };
     }
 
-    if (resolved === PROJECTS_ABS) {
-      setCwd(PROJECTS_ABS);
-      setActiveNav('ls projects/');
-      return renderProjects();
+    if (node.type === 'file') {
+      return {
+        ok: false,
+        html: `<div class="msg-error">cd: not a directory: <span class="err-cmd">${escapeHtml(rawTarget)}</span></div>`
+      };
     }
 
-    if (VFS_FILES[resolved]) {
-      return `<div class="msg-error">cd: not a directory: <span class="err-cmd">${escapeHtml(rawTarget)}</span></div>`;
-    }
-
-    if (VFS_DIRS.has(resolved)) {
-      // Allow returning to portfolio cleanly without wandering out of sandbox
-      if (resolved === HOME_ABS) {
-        setCwd(PORTFOLIO_ABS);
-        setActiveNav(null);
-        return '';
-      }
-      return `<div class="msg-error">cd: permission denied: <span class="err-cmd">${escapeHtml(rawTarget)}</span></div>`;
-    }
-
-    return `<div class="msg-error">cd: no such file or directory: <span class="err-cmd">${escapeHtml(rawTarget)}</span></div>`;
+    setCwd(resolved);
+    return { ok: true, nav: null, html: '' };
   }
 
-  function handleEcho(rawAfterEcho) {
-    if (!rawAfterEcho) {
-      return `<div class="echo-line">&nbsp;</div>`;
+  function handleEcho(argTokens) {
+    if (argTokens.length === 0) {
+      return { ok: true, html: `<div class="echo-line">&nbsp;</div>` };
     }
-
-    let text = rawAfterEcho;
-    let expandVars = true;
-
-    if (text.length >= 2 && text.startsWith("'") && text.endsWith("'")) {
-      text = text.slice(1, -1);
-      expandVars = false;
-    } else if (text.length >= 2 && text.startsWith('"') && text.endsWith('"')) {
-      text = text.slice(1, -1);
-    }
-
-    if (expandVars) {
-      const vars = {
-        SHELL: '/usr/bin/zsh',
-        USER: 'divyanshu',
-        HOME: HOME_ABS,
-        PWD: cwdAbs
-      };
-      text = text.replace(/\$(SHELL|USER|HOME|PWD)\b/g, (_, name) => vars[name]);
-    }
-
-    return `<div class="echo-line">${escapeHtml(text) || '&nbsp;'}</div>`;
+    const rendered = argTokens
+      .map((tok) => tok.parts.map((p) => (p.expand ? expandEnvVars(p.text) : p.text)).join(''))
+      .join(' ');
+    return { ok: true, html: `<div class="echo-line">${escapeHtml(rendered) || '&nbsp;'}</div>` };
   }
 
   function handleThemeCommand(args) {
-    const arg = args.trim().toLowerCase();
-    if (!arg) {
-      const next = cycleTheme();
-      return renderThemePicker(`Switched theme to ${next.label}.`);
+    const rawArg = args.join(' ').trim();
+    const arg = rawArg.toLowerCase();
+
+    if (!arg || arg === 'list') {
+      return {
+        ok: true,
+        html: renderThemePicker(`Active theme: ${THEMES[currentThemeIndex].label}`)
+      };
     }
-    if (arg === 'list') {
-      return renderThemePicker(`Active theme: ${THEMES[currentThemeIndex].label}`);
-    }
+
     const found = THEMES.find(
       (t) => t.id === arg || t.label.toLowerCase() === arg || t.aliases.includes(arg)
     );
     if (!found) {
-      return `<div class="msg-error">theme: unknown theme <span class="err-cmd">${escapeHtml(args)}</span>. Run ${cmdChip('theme list')} to see available themes.</div>`;
+      return {
+        ok: false,
+        html: renderThemePicker(`theme: unknown theme '${rawArg}'. Pick one below:`, { isError: true })
+      };
     }
+
     const applied = applyTheme(found.id);
-    return renderThemePicker(`Switched theme to ${applied.label}.`);
+    return {
+      ok: true,
+      html: renderThemePicker(`Switched theme to ${applied.label}.`)
+    };
   }
 
-  const READ_ONLY_CMDS = new Set(['touch', 'mkdir', 'rm', 'mv', 'cp', 'chmod']);
+  function handleUname(args) {
+    const showAll = args.includes('-a') || args.includes('--all');
+    if (args.length === 0) {
+      return { ok: true, html: `<div>Linux</div>` };
+    }
+    if (showAll) {
+      return {
+        ok: true,
+        html: `<div class="pre-line">Linux divyanshu-hp 7.0.0-56-generic #56-Ubuntu SMP PREEMPT_DYNAMIC ${escapeHtml(formatLinuxDate(new Date()))} x86_64 GNU/Linux</div>`
+      };
+    }
+
+    const flags = new Set();
+    for (const arg of args) {
+      if (arg.startsWith('-') && arg.length > 1) {
+        if (arg === '--kernel-release') {
+          flags.add('r');
+        } else if (arg === '--kernel-name') {
+          flags.add('s');
+        } else if (arg === '--nodename') {
+          flags.add('n');
+        } else if (arg === '--machine') {
+          flags.add('m');
+        } else if (arg === '--operating-system') {
+          flags.add('o');
+        } else if (arg === '--kernel-version') {
+          flags.add('v');
+        } else if (arg.startsWith('--')) {
+          return { ok: false, html: `<div class="msg-error">uname: unrecognized option '<span class="err-cmd">${escapeHtml(arg)}</span>'</div>` };
+        } else {
+          for (const ch of arg.slice(1)) {
+            if (!'srnmova'.includes(ch)) {
+              return { ok: false, html: `<div class="msg-error">uname: invalid option -- '<span class="err-cmd">${escapeHtml(ch)}</span>'</div>` };
+            }
+            flags.add(ch);
+          }
+        }
+      }
+    }
+
+    if (flags.has('a')) {
+      return {
+        ok: true,
+        html: `<div class="pre-line">Linux divyanshu-hp 7.0.0-56-generic #56-Ubuntu SMP PREEMPT_DYNAMIC ${escapeHtml(formatLinuxDate(new Date()))} x86_64 GNU/Linux</div>`
+      };
+    }
+
+    const out = [];
+    if (flags.has('s')) out.push('Linux');
+    if (flags.has('n')) out.push('divyanshu-hp');
+    if (flags.has('r')) out.push('7.0.0-56-generic');
+    if (flags.has('v')) out.push(`#56-Ubuntu SMP PREEMPT_DYNAMIC ${formatLinuxDate(new Date())}`);
+    if (flags.has('m')) out.push('x86_64');
+    if (flags.has('o')) out.push('GNU/Linux');
+
+    return { ok: true, html: `<div class="pre-line">${escapeHtml(out.join(' ') || 'Linux')}</div>` };
+  }
+
+  function handleHistory(args) {
+    if (args.includes('-c') || args.includes('--clear')) {
+      history.length = 0;
+      historyIndex = 0;
+      draftInput = '';
+      return { ok: true, html: `<div class="c-muted">History cleared.</div>`, skipHistory: true };
+    }
+    if (args.length > 0 && /^\d+$/.test(args[0])) {
+      return { ok: true, html: renderHistory(parseInt(args[0], 10)) };
+    }
+    return { ok: true, html: renderHistory() };
+  }
+
+  const READ_ONLY_CMDS = new Set(['touch', 'mkdir', 'rm', 'mv', 'cp', 'chmod', 'chown']);
 
   const SIMPLE_COMMANDS = {
-    help: { canonical: null, run: renderHelp },
-    whoami: { canonical: 'whoami', run: renderWhoami },
-    projects: { canonical: 'ls projects/', run: renderProjects },
-    setup: { canonical: 'cat ~/.config/setup.conf', run: renderConfig },
-    zshrc: { canonical: 'cat ~/.zshrc', run: renderZshrc },
-    skills: { canonical: 'cat skills.txt', run: renderSkills },
-    logs: { canonical: 'cat ~/logs.txt', run: renderLogs },
-    roadmap: { canonical: 'cat ~/roadmap.md', run: renderRoadmap },
-    fastfetch: { canonical: null, run: renderFastfetch },
-    history: { canonical: null, run: renderHistory },
-    date: { canonical: null, run: () => `<div class="pre-line">${escapeHtml(formatLinuxDate(new Date()))}</div>` },
-    uptime: { canonical: null, run: renderUptime },
-    clear: { canonical: 'clear', clear: true },
-    cls: { canonical: 'clear', clear: true },
+    help: { nav: null, run: renderHelp },
+    whoami: { nav: 'about', run: renderWhoami },
+    projects: { nav: 'projects', run: () => renderProjects() },
+    setup: { nav: 'setup', run: renderConfig },
+    zshrc: { nav: 'zshrc', run: renderZshrc },
+    skills: { nav: 'skills', run: renderSkills },
+    logs: { nav: 'logs', run: renderLogs },
+    roadmap: { nav: 'roadmap', run: renderRoadmap },
+    fastfetch: { nav: null, run: renderFastfetch },
+    date: { nav: null, run: () => `<div class="pre-line">${escapeHtml(formatLinuxDate(new Date()))}</div>` },
+    uptime: { nav: null, run: renderUptime },
+    clear: { nav: 'clear', clear: true },
+    cls: { nav: 'clear', clear: true },
     contact: {
-      canonical: null,
-      run: () => `<div class="msg-error">zsh: command not found: <span class="err-cmd">contact</span> <span class="c-muted">(did you mean</span> ${cliLink('cat contact.txt')}<span class="c-muted">?)</span></div>`
+      nav: null,
+      ok: false,
+      run: () => {
+        const contactCmd = resolveNavCommand('contact', cwdAbs);
+        return `<div class="msg-error">zsh: command not found: <span class="err-cmd">contact</span> <span class="c-muted">(did you mean</span> ${cliLink(contactCmd, contactCmd, '', { 'nav-action': 'contact' })}<span class="c-muted">?)</span></div>`;
+      }
     },
 
     // Easter Eggs
     nvim: {
-      canonical: null,
+      nav: null,
       run: () => `<div class="msg-splash">Neovim opened. Type <span class="c-cyan">:q!</span> to escape... just kidding, type ${cliLink('help')} to keep exploring.</div>`
     },
     vim: {
-      canonical: null,
+      nav: null,
       run: () => `<div class="msg-splash">Neovim opened. Type <span class="c-cyan">:q!</span> to escape... just kidding, type ${cliLink('help')} to keep exploring.</div>`
     },
     nf: {
-      canonical: null,
+      nav: null,
       run: () => `<div class="msg-splash">Fuzzy-finding portfolio files with fzf + batcat preview... Found: everything you need under ${cliLink('help')}.</div>`
     },
     sweep: {
-      canonical: null,
+      nav: null,
       run: () => `<div class="msg-splash">Sweeping stray compiled binaries... <span class="c-green">0 executables deleted</span> (nice try).</div>`
     },
     xx: {
-      canonical: null,
+      nav: null,
       run: () => `<div class="msg-splash">Session closed... just kidding. Reload or type ${cliLink('help')} to stay.</div>`
     },
     exit: {
-      canonical: null,
+      nav: null,
       run: () => `<div class="msg-splash">Session closed... just kidding. Reload or type ${cliLink('help')} to stay.</div>`
     }
   };
 
-  
-  const AUTOCOMPLETE_COMMANDS = [
-    'help',
-    'whoami',
-    'ls',
-    'ls -la',
-    'ls projects/',
-    'ls ~/.config',
-    'cd projects/',
-    'cd ..',
-    'cd ~',
-    'll',
-    'pwd',
-    'uname -a',
-    'history',
-    'man divyanshu',
-    'date',
-    'uptime',
-    'echo $SHELL',
-    'cat ~/.config/setup.conf',
-    'cat ~/.zshrc',
-    'cat skills.txt',
-    'cat ~/logs.txt',
-    'cat ~/roadmap.md',
-    'cat contact.txt',
-    'setup',
-    'logs',
-    'roadmap',
-    'fastfetch',
-    'theme',
-    'theme list',
-    'theme tokyo',
-    'theme catppuccin',
-    'theme gruvbox',
-    'theme latte',
-    'theme gruvbox-light',
-    'clear',
-    'cls',
-    'nvim',
-    'vim',
-    'nf',
-    'sweep',
-    'sudo rm -rf /',
-    'xx',
-    'exit'
-  ];
-
-  
-  function executeCommand(rawInput) {
-    const trimmed = rawInput.trim();
-    const originDir = formatPromptDir(cwdAbs);
+  function runSingleSegment(tokens) {
+    const cmd = (tokens[0]?.value || '').toLowerCase();
+    const argTokens = tokens.slice(1);
+    const args = argTokens.map((t) => t.value);
     const originAbs = cwdAbs;
 
-    
+    // Easter egg: sudo rm -rf / (any variation of flags & trailing slash/star)
+    if (cmd === 'sudo' && args[0] === 'rm') {
+      const hasRf = args.some((a) => a.startsWith('-') && (a.includes('r') || a.includes('R')))
+        && args.some((a) => a.startsWith('-') && a.includes('f'));
+      const targetsRoot = args.some((a) => a === '/' || a === '/*');
+      if (hasRf && targetsRoot) {
+        return {
+          ok: false,
+          html: `<div class="msg-splash"><span class="c-red c-bold">Permission denied:</span> nice try, not breaking my portfolio.</div>`
+        };
+      }
+    }
+
+    if (cmd === 'sudo') {
+      if (args.length === 0) {
+        return { ok: false, html: `<div class="msg-error">usage: sudo &lt;command&gt;</div>` };
+      }
+      return { ok: false, html: `<div class="msg-error">divyanshu is not in the sudoers file. This incident will be reported.</div>` };
+    }
+
+    if (READ_ONLY_CMDS.has(cmd)) {
+      const target = args.find((a) => !a.startsWith('-'));
+      if (!target) {
+        return { ok: false, html: `<div class="msg-error">${escapeHtml(cmd)}: missing file operand</div>` };
+      }
+      return {
+        ok: false,
+        html: `<div class="msg-error">${escapeHtml(cmd)}: cannot modify '<span class="err-cmd">${escapeHtml(target)}</span>': Read-only file system</div>`
+      };
+    }
+
+    if (cmd === 'history') return handleHistory(args);
+    if (cmd === 'ls' || cmd === 'll') return handleLs(args, cmd);
+    if (cmd === 'cat') return handleCat(args);
+    if (cmd === 'cd') return handleCd(args, originAbs);
+    if (cmd === 'pwd') return { ok: true, html: `<div>${escapeHtml(cwdAbs)}</div>` };
+    if (cmd === 'uname') return handleUname(args);
+    if (cmd === 'echo') return handleEcho(argTokens);
+    if (cmd === 'theme') return handleThemeCommand(args);
+
+    if (cmd === 'man') {
+      if (args.length === 0) {
+        return { ok: false, html: `<div class="msg-error">What manual page do you want? Try ${cliLink('man divyanshu')}.</div>` };
+      }
+      if (args[0].toLowerCase() === 'divyanshu') {
+        return { ok: true, html: renderManDivyanshu() };
+      }
+      return { ok: false, html: `<div class="msg-error">No manual entry for <span class="err-cmd">${escapeHtml(args[0])}</span></div>` };
+    }
+
+    const simple = SIMPLE_COMMANDS[cmd];
+    if (simple) {
+      if (simple.clear) {
+        return { ok: true, clear: true, nav: null, html: '' };
+      }
+      return {
+        ok: simple.ok !== false,
+        nav: simple.nav,
+        html: simple.run()
+      };
+    }
+
+    return {
+      ok: false,
+      html: `<div class="msg-error">zsh: command not found: <span class="err-cmd">${escapeHtml(tokens[0]?.value || '')}</span>. Type ${cliLink('help')} to see available commands.</div>`
+    };
+  }
+
+  function executeCommand(rawInput) {
+    const trimmed = String(rawInput ?? '').trim();
+    const originDir = formatPromptDir(cwdAbs);
+
     if (!trimmed) {
       appendBlock('', '', { echo: true, dir: originDir });
       return;
     }
 
-    if (history[history.length - 1] !== trimmed) {
-      history.push(trimmed);
-    }
-    historyIndex = history.length;
-    draftInput = '';
+    const parsed = parseShellLine(trimmed);
 
-    const normalized = trimmed.replace(/\s+/g, ' ').toLowerCase();
-    const tokens = trimmed.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) || [];
-    const cmd = (tokens[0] || '').toLowerCase();
-    const args = tokens.slice(1);
-
-    
-    if (normalized === 'sudo rm -rf /' || normalized === 'sudo rm -rf /*') {
-      appendBlock(trimmed, `<div class="msg-splash"><span class="c-red c-bold">Permission denied:</span> nice try, not breaking my portfolio.</div>`, { dir: originDir });
+    if (parsed.unsupported) {
+      if (history[history.length - 1] !== trimmed) history.push(trimmed);
+      historyIndex = history.length;
+      draftInput = '';
+      appendBlock(
+        trimmed,
+        `<div class="msg-error">zsh: unsupported shell operator '<span class="err-cmd">${escapeHtml(parsed.unsupported)}</span>' — pipes and redirects are not supported in this interactive terminal.</div>`,
+        { dir: originDir }
+      );
       return;
     }
 
-    
-    if (cmd === 'sudo') {
-      if (args.length === 0) {
-        appendBlock(trimmed, `<div class="msg-error">usage: sudo &lt;command&gt;</div>`, { dir: originDir });
-      } else {
-        appendBlock(trimmed, `<div class="msg-error">divyanshu is not in the sudoers file. This incident will be reported.</div>`, { dir: originDir });
+    if (parsed.error) {
+      if (history[history.length - 1] !== trimmed) history.push(trimmed);
+      historyIndex = history.length;
+      draftInput = '';
+      appendBlock(trimmed, `<div class="msg-error">${escapeHtml(parsed.error)}</div>`, { dir: originDir });
+      return;
+    }
+
+    const segments = parsed.segments;
+    if (segments.length === 0) {
+      appendBlock('', '', { echo: true, dir: originDir });
+      return;
+    }
+
+    // Track history unless single segment is `history -c`
+    const isHistoryClear = segments.length === 1
+      && (segments[0].tokens[0]?.value || '').toLowerCase() === 'history'
+      && (segments[0].tokens.slice(1).some((t) => t.value === '-c' || t.value === '--clear'));
+
+    if (!isHistoryClear) {
+      if (history[history.length - 1] !== trimmed) {
+        history.push(trimmed);
       }
-      return;
+      historyIndex = history.length;
+      draftInput = '';
     }
 
-    // Read-only filesystem commands
-    if (READ_ONLY_CMDS.has(cmd)) {
-      const target = args.find((a) => !a.startsWith('-'));
-      if (!target) {
-        appendBlock(trimmed, `<div class="msg-error">${escapeHtml(cmd)}: missing file operand</div>`, { dir: originDir });
-      } else {
-        appendBlock(trimmed, `<div class="msg-error">${escapeHtml(cmd)}: cannot modify '<span class="err-cmd">${escapeHtml(stripQuotes(target))}</span>': Read-only file system</div>`, { dir: originDir });
-      }
-      return;
-    }
+    let cleared = false;
+    let outputs = [];
+    let lastNav;
 
-    // Simple direct commands
-    const simple = SIMPLE_COMMANDS[normalized];
-    if (simple) {
-      if (simple.clear) {
+    for (let i = 0; i < segments.length; i++) {
+      const seg = segments[i];
+      const res = runSingleSegment(seg.tokens);
+
+      if (res.clear) {
         terminalOutput.innerHTML = '';
+        outputs = [];
+        cleared = true;
         setActiveNav(null);
-        scrollToBottom();
-        return;
-      }
-      appendBlock(trimmed, simple.run(), { dir: originDir });
-      if (simple.canonical) setActiveNav(simple.canonical);
-      return;
-    }
-
-    // Dynamic shell commands
-    if (cmd === 'ls' || cmd === 'll') {
-      appendBlock(trimmed, handleLs(args, cmd), { dir: originDir });
-      return;
-    }
-
-    if (cmd === 'cat') {
-      appendBlock(trimmed, handleCat(args), { dir: originDir });
-      return;
-    }
-
-    if (cmd === 'cd') {
-      appendBlock(trimmed, handleCd(args, originAbs), { dir: originDir });
-      return;
-    }
-
-    if (cmd === 'pwd') {
-      appendBlock(trimmed, `<div>${escapeHtml(cwdAbs)}</div>`, { dir: originDir });
-      return;
-    }
-
-    if (cmd === 'uname') {
-      if (args.includes('-a') || args.includes('--all')) {
-        appendBlock(
-          trimmed,
-          `<div class="pre-line">Linux divyanshu-hp 7.0.0-56-generic #56-Ubuntu SMP PREEMPT_DYNAMIC ${escapeHtml(formatLinuxDate(new Date()))} x86_64 GNU/Linux</div>`,
-          { dir: originDir }
-        );
       } else {
-        appendBlock(trimmed, `<div>Linux</div>`, { dir: originDir });
+        if (res.html) outputs.push(res.html);
+        if (res.nav !== undefined) lastNav = res.nav;
       }
-      return;
-    }
 
-    if (cmd === 'man') {
-      if (args.length === 0) {
-        appendBlock(trimmed, `<div class="msg-error">What manual page do you want? Try ${cliLink('man divyanshu')}.</div>`, { dir: originDir });
-      } else if (args[0].toLowerCase() === 'divyanshu') {
-        appendBlock(trimmed, renderManDivyanshu(), { dir: originDir });
-      } else {
-        appendBlock(trimmed, `<div class="msg-error">No manual entry for <span class="err-cmd">${escapeHtml(stripQuotes(args[0]))}</span></div>`, { dir: originDir });
+      if (seg.op === '&&' && !res.ok) {
+        break;
       }
+    }
+
+    if (lastNav !== undefined) {
+      setActiveNav(lastNav);
+    }
+
+    if (cleared && outputs.length === 0) {
+      scrollToBottom();
       return;
     }
 
-    if (cmd === 'echo') {
-      const afterEcho = trimmed.length > 4 ? trimmed.slice(4).trimStart() : '';
-      appendBlock(trimmed, handleEcho(afterEcho), { dir: originDir });
-      return;
-    }
-
-    if (cmd === 'theme') {
-      const arg = trimmed.length > 5 ? trimmed.slice(5).trim() : '';
-      appendBlock(trimmed, handleThemeCommand(arg), { dir: originDir });
-      return;
-    }
-
-    // Fallback unknown command
-    appendBlock(
-      trimmed,
-      `<div class="msg-error">zsh: command not found: <span class="err-cmd">${escapeHtml(cmd)}</span>. Type ${cliLink('help')} to see available commands.</div>`,
-      { dir: originDir }
-    );
+    appendBlock(trimmed, outputs.join('<div style="height:10px;"></div>'), {
+      echo: !cleared,
+      dir: cleared ? formatPromptDir(cwdAbs) : originDir
+    });
   }
 
   // ------------------------------------------------------------
@@ -1187,7 +1780,7 @@
     scrollToBottom();
 
     let idx = 0;
-    const stepDelay = command.length > 14 ? 16 : 24;
+    const stepDelay = command.length > 14 ? 15 : 22;
 
     function typeNext() {
       if (!activeAutoExec) return;
@@ -1204,7 +1797,7 @@
           commandInput.value = '';
           syncPromptDisplay();
           executeCommand(command);
-        }, 110);
+        }, 100);
       }
     }
 
@@ -1212,12 +1805,142 @@
   }
 
   // ------------------------------------------------------------
-  // Autocomplete Helpers
+  // CWD-Aware Autocomplete (Commands, Themes, Man, VFS Paths)
   // ------------------------------------------------------------
-  function getMatches(value) {
-    if (!value) return [];
-    const lower = value.toLowerCase();
-    return AUTOCOMPLETE_COMMANDS.filter((c) => c.toLowerCase().startsWith(lower));
+  const COMMAND_NAMES = [
+    'help', 'whoami', 'ls', 'll', 'cd', 'cat', 'pwd', 'uname', 'history',
+    'man', 'date', 'uptime', 'echo', 'fastfetch', 'theme', 'clear', 'cls',
+    'projects', 'setup', 'zshrc', 'skills', 'logs', 'roadmap', 'contact',
+    'nvim', 'vim', 'nf', 'sweep', 'exit', 'xx', 'sudo',
+    'touch', 'mkdir', 'rm', 'mv', 'cp', 'chmod', 'chown'
+  ];
+
+  const PATH_COMMANDS = new Set([
+    'cd', 'ls', 'll', 'cat', 'nvim', 'vim', 'touch', 'mkdir', 'rm', 'mv', 'cp', 'chmod', 'chown'
+  ]);
+
+  function getCompletions(rawValue) {
+    const val = String(rawValue ?? '');
+    if (!val) return { prefix: '', matches: [], display: [] };
+
+    // Only complete within the segment after the last `;` or `&&`
+    const chainMatch = val.match(/^(.*(?:;|&&)\s*)([^;&]*)$/);
+    const chainPrefix = chainMatch ? chainMatch[1] : '';
+    const active = chainMatch ? chainMatch[2] : val;
+
+    // Leading spaces without command
+    if (/^\s*$/.test(active)) {
+      return { prefix: chainPrefix, matches: [], display: [] };
+    }
+
+    const firstSpaceIdx = active.search(/\s/);
+    if (firstSpaceIdx === -1) {
+      // Completing command name
+      const lower = active.toLowerCase();
+      const matches = COMMAND_NAMES
+        .filter((c) => c.startsWith(lower))
+        .map((c) => `${chainPrefix}${c}`);
+      return {
+        prefix: chainPrefix,
+        matches,
+        display: matches.map((m) => m.slice(chainPrefix.length))
+      };
+    }
+
+    // Completing an argument
+    const cmdName = active.slice(0, firstSpaceIdx).trim().toLowerCase();
+    const afterCmd = active.slice(firstSpaceIdx);
+    const trailingSpaceMatch = afterCmd.match(/^(.*\s)([^\s]*)$/);
+    if (!trailingSpaceMatch) return { prefix: '', matches: [], display: [] };
+
+    const beforeArg = `${chainPrefix}${active.slice(0, firstSpaceIdx)}${trailingSpaceMatch[1]}`;
+    const partial = trailingSpaceMatch[2];
+
+    if (cmdName === 'theme') {
+      const options = ['list', ...THEMES.map((t) => t.id), 'latte', 'mocha'];
+      const unique = Array.from(new Set(options));
+      const lower = partial.toLowerCase();
+      const matched = unique.filter((o) => o.toLowerCase().startsWith(lower));
+      return {
+        prefix: beforeArg,
+        matches: matched.map((o) => `${beforeArg}${o}`),
+        display: matched
+      };
+    }
+
+    if (cmdName === 'man') {
+      const matched = ['divyanshu'].filter((m) => m.startsWith(partial.toLowerCase()));
+      return {
+        prefix: beforeArg,
+        matches: matched.map((m) => `${beforeArg}${m}`),
+        display: matched
+      };
+    }
+
+    if (!PATH_COMMANDS.has(cmdName)) {
+      return { prefix: '', matches: [], display: [] };
+    }
+
+    // Don't path-complete option flags
+    if (partial.startsWith('-') && partial !== '-') {
+      return { prefix: '', matches: [], display: [] };
+    }
+
+    const dirsOnly = cmdName === 'cd';
+    const slashIdx = partial.lastIndexOf('/');
+    const dirPart = slashIdx === -1 ? '' : partial.slice(0, slashIdx + 1);
+    const basePart = slashIdx === -1 ? partial : partial.slice(slashIdx + 1);
+
+    // Special case: `cd ~`
+    if (dirsOnly && partial === '~') {
+      return {
+        prefix: beforeArg,
+        matches: [`${beforeArg}~/`],
+        display: ['~/']
+      };
+    }
+
+    const dirAbs = dirPart ? resolvePath(dirPart, cwdAbs) : cwdAbs;
+    if (!isWithinHome(dirAbs)) {
+      return { prefix: '', matches: [], display: [] };
+    }
+
+    const node = VFS[dirAbs];
+    if (!node || node.type !== 'dir') {
+      return { prefix: '', matches: [], display: [] };
+    }
+
+    const includeHidden = basePart.startsWith('.');
+    const baseLower = basePart.toLowerCase();
+
+    const candidates = node.children
+      .filter((name) => includeHidden || !name.startsWith('.'))
+      .map((name) => {
+        const childAbs = dirAbs === '/' ? `/${name}` : `${dirAbs}/${name}`;
+        const childNode = VFS[childAbs];
+        if (!childNode) return null;
+        if (dirsOnly && childNode.type !== 'dir') return null;
+        return childNode.type === 'dir' ? `${name}/` : name;
+      })
+      .filter(Boolean);
+
+    const exactCase = candidates.filter((c) => c.startsWith(basePart));
+    const filtered = exactCase.length > 0
+      ? exactCase
+      : candidates.filter((c) => c.toLowerCase().startsWith(baseLower));
+
+    return {
+      prefix: `${beforeArg}${dirPart}`,
+      matches: filtered.map((name) => `${beforeArg}${dirPart}${name}`),
+      display: filtered
+    };
+  }
+
+  function getSuggestion(value) {
+    if (!value) return '';
+    const { matches } = getCompletions(value);
+    const first = matches.find((m) => m.length > value.length);
+    return first || '';
   }
 
   function longestCommonPrefix(list) {
@@ -1230,6 +1953,31 @@
       }
     }
     return prefix;
+  }
+
+  function syncPromptDisplay({ markTyping = false } = {}) {
+    const val = commandInput.value;
+    const caretPos = typeof commandInput.selectionStart === 'number'
+      ? commandInput.selectionStart
+      : val.length;
+
+    mirrorBefore.textContent = val.slice(0, caretPos);
+    mirrorAfter.textContent = val.slice(caretPos);
+
+    const suggestion = getSuggestion(val);
+    const ghostText = suggestion && caretPos === val.length
+      ? suggestion.slice(val.length)
+      : '';
+    ghostSuffix.textContent = ghostText;
+    blockCursor.classList.toggle('has-char', caretPos < val.length || ghostText.length > 0);
+
+    if (markTyping) {
+      inputWrapper.classList.add('is-typing');
+      clearTimeout(typingFlagTimer);
+      typingFlagTimer = setTimeout(() => {
+        inputWrapper.classList.remove('is-typing');
+      }, 450);
+    }
   }
 
   function acceptSuggestion() {
@@ -1276,18 +2024,34 @@
   });
 
   commandInput.addEventListener('keydown', (e) => {
-    // Tab autocomplete
+    // Tab autocomplete (commands & CWD-aware paths)
     if (e.key === 'Tab') {
       e.preventDefault();
       cancelTyping();
       const val = commandInput.value;
       if (!val.trim()) {
-        const publicList = ['whoami', 'ls projects/', 'cat ~/.config/setup.conf', 'cat ~/.zshrc', 'cat skills.txt', 'cat ~/logs.txt', 'cat ~/roadmap.md', 'cat contact.txt', 'fastfetch', 'theme', 'clear'];
-        appendBlock('', `<div class="autocomplete-list">${publicList.map((c) => cliLink(c)).join('')}</div>`, { echo: false });
+        const publicList = [
+          { label: 'whoami', nav: 'about' },
+          { label: 'ls projects/', nav: 'projects' },
+          { label: 'cat ~/.config/setup.conf', nav: 'setup' },
+          { label: 'cat ~/.zshrc', nav: 'zshrc' },
+          { label: 'cat skills.txt', nav: 'skills' },
+          { label: 'cat ~/logs.txt', nav: 'logs' },
+          { label: 'cat ~/roadmap.md', nav: 'roadmap' },
+          { label: 'cat contact.txt', nav: 'contact' },
+          { label: 'fastfetch' },
+          { label: 'theme' },
+          { label: 'clear', nav: 'clear' }
+        ];
+        appendBlock(
+          '',
+          `<div class="autocomplete-list">${publicList.map((item) => cliLink(item.label, item.label, '', item.nav ? { 'nav-action': item.nav } : {})).join('')}</div>`,
+          { echo: false }
+        );
         return;
       }
 
-      const matches = getMatches(val);
+      const { matches, display } = getCompletions(val);
       if (matches.length === 1) {
         commandInput.value = matches[0];
         const end = matches[0].length;
@@ -1303,14 +2067,14 @@
         } else {
           appendBlock(
             val,
-            `<div class="autocomplete-list">${matches.map((m) => cliLink(m)).join('')}</div>`
+            `<div class="autocomplete-list">${display.map((d, i) => cliLink(matches[i], d)).join('')}</div>`
           );
         }
       }
       return;
     }
 
-    // Right Arrow: accept zsh-autosuggestions ghost text when caret is at end
+    // Right Arrow: accept inline ghost suggestion when caret is at end
     if (e.key === 'ArrowRight') {
       const val = commandInput.value;
       const atEnd = commandInput.selectionStart === val.length && commandInput.selectionEnd === val.length;
@@ -1327,7 +2091,7 @@
       return;
     }
 
-    // ArrowUp: previous history
+    // ArrowUp: previous history (preserving draft)
     if (e.key === 'ArrowUp') {
       if (history.length === 0) return;
       e.preventDefault();
@@ -1347,7 +2111,7 @@
       return;
     }
 
-    // ArrowDown: next history
+    // ArrowDown: next history (restoring draft)
     if (e.key === 'ArrowDown') {
       if (history.length === 0) return;
       e.preventDefault();
@@ -1367,7 +2131,7 @@
       return;
     }
 
-    // Ctrl+L: clear terminal (real Zsh shortcut)
+    // Ctrl+L: clear terminal without losing cwd or history
     if (e.ctrlKey && e.key.toLowerCase() === 'l') {
       e.preventDefault();
       cancelTyping();
@@ -1377,27 +2141,42 @@
       return;
     }
 
-    // Ctrl+C: cancel current line
+    // Ctrl+U: clear current input line
+    if (e.ctrlKey && e.key.toLowerCase() === 'u') {
+      e.preventDefault();
+      cancelTyping();
+      commandInput.value = '';
+      draftInput = '';
+      historyIndex = history.length;
+      syncPromptDisplay();
+      return;
+    }
+
+    // Ctrl+C: cancel current line (preserve copy when text is selected)
     if (e.ctrlKey && e.key.toLowerCase() === 'c') {
-      if (window.getSelection().toString().length > 0) return;
+      const sel = window.getSelection();
+      if (sel && sel.toString().length > 0) return;
       e.preventDefault();
       cancelTyping();
       const partial = commandInput.value;
       commandInput.value = '';
+      draftInput = '';
+      historyIndex = history.length;
       syncPromptDisplay();
       appendBlock(`${partial}^C`, '');
     }
   });
 
-  // Focus input when clicking anywhere inside terminal body (never hijack drag-selection or links)
+  // Safe focus: clicking terminal focuses input only when no text is selected
   terminalBody.addEventListener('click', (e) => {
     const clickedInteractive = e.target.closest('a, button, .cmd-chip, .cli-link');
     if (clickedInteractive) return;
-    if (window.getSelection().toString().length > 0) return;
+    const sel = window.getSelection();
+    if (sel && sel.toString().length > 0) return;
     commandInput.focus({ preventScroll: true });
   });
 
-  // Delegated clicks for inline clickable commands and theme picker buttons
+  // Delegated clicks for inline commands and theme picker buttons (always CWD-aware)
   terminalOutput.addEventListener('click', (e) => {
     const themeBtn = e.target.closest('[data-theme-id]');
     if (themeBtn) {
@@ -1411,49 +2190,69 @@
 
     const chip = e.target.closest('[data-command]');
     if (!chip) return;
-    let cmd = chip.getAttribute('data-command');
-    if (cmd && cwdAbs === PROJECTS_ABS && e.target.closest('.help-cli, .man-page')) {
-      if (cmd === 'cat skills.txt') cmd = 'cat ../skills.txt';
-      else if (cmd === 'cat contact.txt') cmd = 'cat ../contact.txt';
+
+    const navAction = chip.getAttribute('data-nav-action');
+    if (navAction) {
+      const resolvedCmd = resolveNavCommand(navAction, cwdAbs);
+      if (resolvedCmd) {
+        runWithBridge(resolvedCmd);
+        return;
+      }
     }
+
+    const vfsVerb = chip.getAttribute('data-vfs-verb');
+    const vfsTarget = chip.getAttribute('data-vfs-target');
+    if (vfsVerb && vfsTarget) {
+      const isDir = VFS[vfsTarget]?.type === 'dir';
+      if (vfsVerb === 'ls' && vfsTarget === cwdAbs) {
+        runWithBridge('ls');
+      } else {
+        const pathArg = formatPathForCwd(vfsTarget, cwdAbs, { isDir });
+        runWithBridge(`${vfsVerb} ${pathArg}`);
+      }
+      return;
+    }
+
+    const cmd = chip.getAttribute('data-command');
     if (cmd) runWithBridge(cmd);
   });
 
-  // Top navigation buttons (Smart Bridge)
+  // Top navigation buttons (always CWD-aware Smart Bridge)
   navButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
-      let cmd = btn.getAttribute('data-command');
-      if (!cmd) return;
-      if (cwdAbs === PROJECTS_ABS) {
-        if (cmd === 'cat skills.txt') cmd = 'cat ../skills.txt';
-        else if (cmd === 'cat contact.txt') cmd = 'cat ../contact.txt';
-      }
-      runWithBridge(cmd);
+      const navKey = btn.getAttribute('data-nav');
+      const cmd = resolveNavCommand(navKey, cwdAbs) || btn.getAttribute('data-command');
+      if (cmd) runWithBridge(cmd);
     });
   });
 
   // Theme switcher pill in titlebar
-  themeCycleBtn.addEventListener('click', () => {
-    cycleTheme();
-    if (window.innerWidth >= 768) {
-      commandInput.focus({ preventScroll: true });
-    }
-  });
+  if (themeCycleBtn) {
+    themeCycleBtn.addEventListener('click', () => {
+      cycleTheme();
+      if (window.innerWidth >= 768) {
+        commandInput.focus({ preventScroll: true });
+      }
+    });
+  }
 
   // Interactive top-bar close button
-  closeEggBtn.addEventListener('click', () => {
-    appendBlock(
-      'exit',
-      `<div class="msg-splash">Nice try—this session is immortal. Type ${cliLink('xx')} if you really want to leave.</div>`
-    );
-    if (window.innerWidth >= 768) {
-      commandInput.focus({ preventScroll: true });
-    }
-  });
+  if (closeEggBtn) {
+    closeEggBtn.addEventListener('click', () => {
+      appendBlock(
+        'exit',
+        `<div class="msg-splash">Nice try—this session is immortal. Type ${cliLink('xx')} if you really want to leave.</div>`
+      );
+      if (window.innerWidth >= 768) {
+        commandInput.focus({ preventScroll: true });
+      }
+    });
+  }
 
   // ------------------------------------------------------------
   // Initial Boot
   // ------------------------------------------------------------
+  syncTitleAndPrompt();
   appendBlock('fastfetch', renderFastfetch());
   syncPromptDisplay();
   if (window.innerWidth >= 768) {
