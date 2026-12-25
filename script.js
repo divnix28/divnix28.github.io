@@ -89,6 +89,10 @@
   const PORTFOLIO_ABS = '/home/divyanshu/portfolio';
   const PROJECTS_ABS = '/home/divyanshu/portfolio/projects';
   const PAGE_TITLE_SUFFIX = 'Divyanshu Kumar';
+  const MAX_INPUT_LENGTH = 2048;
+  const MAX_COMMAND_SEGMENTS = 20;
+  const MAX_HISTORY_ENTRIES = 200;
+  const MAX_OUTPUT_BLOCKS = 150;
 
   const sessionStart = Date.now();
   let cwdAbs = PORTFOLIO_ABS;
@@ -114,6 +118,55 @@
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
+  }
+
+  function hasOwn(obj, key) {
+    return Object.prototype.hasOwnProperty.call(obj, key);
+  }
+
+  // Strip non-printable ASCII/C1 control chars and Unicode Bidi override/isolate chars
+  const CONTROL_AND_BIDI_RE = /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]+/g;
+
+  function sanitizeTerminalInput(str) {
+    return String(str ?? '').replace(CONTROL_AND_BIDI_RE, '');
+  }
+
+  function safeHref(url, { allowMailto = false } = {}) {
+    // Strip ASCII/C1 control chars (e.g. tab/CR/LF) and trim whitespace before URL parsing
+    const cleaned = String(url ?? '')
+      .replace(/[\u0000-\u001F\u007F-\u009F]+/g, '')
+      .trim();
+    if (!cleaned) return '#';
+    try {
+      const parsed = new URL(cleaned);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return parsed.href;
+      }
+      if (allowMailto && parsed.protocol === 'mailto:') {
+        return parsed.href;
+      }
+    } catch {
+      return '#';
+    }
+    return '#';
+  }
+
+  function formatDataAttrs(attrs) {
+    return Object.entries(attrs)
+      .filter(([k]) => /^[a-z0-9-]+$/i.test(k))
+      .map(([k, v]) => ` data-${k}="${escapeHtml(v)}"`)
+      .join('');
+  }
+
+  function pushHistory(cmd) {
+    if (history[history.length - 1] !== cmd) {
+      history.push(cmd);
+      if (history.length > MAX_HISTORY_ENTRIES) {
+        history.splice(0, history.length - MAX_HISTORY_ENTRIES);
+      }
+    }
+    historyIndex = history.length;
+    draftInput = '';
   }
 
   function stripQuotes(s) {
@@ -344,17 +397,13 @@
   }
 
   function cmdChip(cmd, label = cmd, attrs = {}) {
-    const extra = Object.entries(attrs)
-      .map(([k, v]) => ` data-${escapeHtml(k)}="${escapeHtml(v)}"`)
-      .join('');
+    const extra = formatDataAttrs(attrs);
     return `<button type="button" class="cmd-chip" data-command="${escapeHtml(cmd)}"${extra}>${escapeHtml(label)}</button>`;
   }
 
   function cliLink(cmd, label = cmd, extraClass = '', attrs = {}) {
     const cls = extraClass ? `cli-link ${extraClass}` : 'cli-link';
-    const extra = Object.entries(attrs)
-      .map(([k, v]) => ` data-${escapeHtml(k)}="${escapeHtml(v)}"`)
-      .join('');
+    const extra = formatDataAttrs(attrs);
     return `<button type="button" class="${cls}" data-command="${escapeHtml(cmd)}"${extra}>${escapeHtml(label)}</button>`;
   }
 
@@ -391,6 +440,9 @@
     }
 
     terminalOutput.appendChild(block);
+    while (terminalOutput.children.length > MAX_OUTPUT_BLOCKS) {
+      terminalOutput.removeChild(terminalOutput.firstElementChild);
+    }
     scrollToBottom();
   }
 
@@ -516,7 +568,7 @@
         <div class="eza-line">
           <span class="eza-perms"><span class="perm-d">d</span><span class="perm-r">r</span><span class="perm-w">w</span><span class="perm-x">x</span><span class="perm-r">r</span>-<span class="perm-x">x</span><span class="perm-r">r</span>-<span class="perm-x">x</span></span>
           <span class="${gitClass}">${escapeHtml(p.git)}</span>
-          <a class="eza-name" href="${escapeHtml(p.url)}" target="_blank" rel="noopener noreferrer">
+          <a class="eza-name" href="${escapeHtml(safeHref(p.url))}" target="_blank" rel="noopener noreferrer">
             <span class="eza-icon">${projectIcon(p.kind)}</span>
             <span>${escapeHtml(p.name)}/</span>
           </a>
@@ -524,7 +576,7 @@
         <p class="eza-desc">${escapeHtml(p.desc)}</p>
         <div class="eza-footer">
           <span class="eza-tag">${escapeHtml(p.lang)}</span>
-          <a class="term-link" href="${escapeHtml(p.url)}" target="_blank" rel="noopener noreferrer">↗ ${escapeHtml(p.urlLabel)}</a>
+          <a class="term-link" href="${escapeHtml(safeHref(p.url))}" target="_blank" rel="noopener noreferrer">↗ ${escapeHtml(p.urlLabel)}</a>
         </div>
       </article>
     `;
@@ -533,7 +585,7 @@
   function renderProjects({ showAll = false } = {}) {
     const items = PROJECTS.map(renderProjectCard).join('');
     const hiddenRow = showAll
-      ? `<div class="ls-row" style="margin-bottom:8px;">
+      ? `<div class="ls-row ls-row-spaced">
            ${cliLink('ls', './', 'is-hidden', { 'vfs-verb': 'ls', 'vfs-target': PROJECTS_ABS })}
            ${cliLink('cd ..', '../', 'is-hidden', { 'vfs-verb': 'cd', 'vfs-target': PORTFOLIO_ABS })}
          </div>`
@@ -618,7 +670,7 @@
           <span class="log-title">${escapeHtml(log.title)}</span>
         </div>
         <p class="log-detail">${escapeHtml(log.body)}</p>
-        <p class="log-detail" style="margin-top:4px;"><span class="log-fix">Fix:</span> ${escapeHtml(log.fix)}</p>
+        <p class="log-detail log-detail-fix"><span class="log-fix">Fix:</span> ${escapeHtml(log.fix)}</p>
       </div>
     `).join('');
 
@@ -649,19 +701,19 @@
       <div class="contact-list">
         <div class="contact-row">
           <span class="contact-label">GitHub</span>
-          <a class="term-link" href="https://github.com/divnix28" target="_blank" rel="noopener noreferrer">github.com/divnix28</a>
+          <a class="term-link" href="${escapeHtml(safeHref('https://github.com/divnix28'))}" target="_blank" rel="noopener noreferrer">github.com/divnix28</a>
         </div>
         <div class="contact-row">
           <span class="contact-label">LinkedIn</span>
-          <a class="term-link" href="https://www.linkedin.com/in/divyanshu28" target="_blank" rel="noopener noreferrer">www.linkedin.com/in/divyanshu28</a>
+          <a class="term-link" href="${escapeHtml(safeHref('https://www.linkedin.com/in/divyanshu28'))}" target="_blank" rel="noopener noreferrer">www.linkedin.com/in/divyanshu28</a>
         </div>
         <div class="contact-row">
           <span class="contact-label">Personal Email</span>
-          <a class="term-link" href="mailto:divyanshukumar3740@tutamail.com">divyanshukumar3740@tutamail.com</a>
+          <a class="term-link" href="${escapeHtml(safeHref('mailto:divyanshukumar3740@tutamail.com', { allowMailto: true }))}">divyanshukumar3740@tutamail.com</a>
         </div>
         <div class="contact-row">
           <span class="contact-label">College Email</span>
-          <a class="term-link" href="mailto:divyanshu.25bce11365@vitbhopal.ac.in">divyanshu.25bce11365@vitbhopal.ac.in</a>
+          <a class="term-link" href="${escapeHtml(safeHref('mailto:divyanshu.25bce11365@vitbhopal.ac.in', { allowMailto: true }))}">divyanshu.25bce11365@vitbhopal.ac.in</a>
         </div>
       </div>
     `;
@@ -716,7 +768,7 @@
             </div>
           </div>
         </div>
-        <div class="man-bar" style="margin-top:12px;">
+        <div class="man-bar man-bar-footer">
           <span>VIT Bhopal</span>
           <span>December 2026</span>
           <span>DIVYANSHU(1)</span>
@@ -769,7 +821,7 @@
         class="theme-option${idx === currentThemeIndex ? ' is-active' : ''}"
         data-theme-id="${escapeHtml(t.id)}"
       >
-        <span class="theme-swatch-dot" style="background:${t.swatch}"></span>
+        <span class="theme-swatch-dot"></span>
         <span>${escapeHtml(t.label)}</span>
         <span class="theme-mode-tag">${escapeHtml(t.mode)}</span>
       </button>
@@ -779,7 +831,7 @@
     return `
       <div class="info-panel">
         <div class="section-label">Color Themes (dark &amp; light)</div>
-        ${message ? `<div class="${msgClass}" style="margin-bottom:6px;">${escapeHtml(message)}</div>` : ''}
+        ${message ? `<div class="${msgClass} theme-option-msg">${escapeHtml(message)}</div>` : ''}
         <div class="theme-picker">${buttons}</div>
       </div>
     `;
@@ -788,7 +840,7 @@
   // ------------------------------------------------------------
   // Virtual Filesystem Tree (Single Source of Truth)
   // ------------------------------------------------------------
-  const VFS = {
+  const VFS = Object.assign(Object.create(null), {
     '/': { type: 'dir', perms: 'drwxr-xr-x', size: '4.0K', protected: true, children: ['home'] },
     '/home': { type: 'dir', perms: 'drwxr-xr-x', size: '4.0K', protected: true, children: ['divyanshu'] },
     [HOME_ABS]: {
@@ -872,7 +924,7 @@
       nav: 'projects',
       children: PROJECTS.map((p) => p.name)
     }
-  };
+  });
 
   PROJECTS.forEach((p) => {
     const dirPath = `${PROJECTS_ABS}/${p.name}`;
@@ -907,9 +959,9 @@
       case 'skills':
         return `cat ${formatPathForCwd(`${PORTFOLIO_ABS}/skills.txt`, cwd)}`;
       case 'logs':
-        return VFS[`${cwd}/logs.txt`] ? 'cat logs.txt' : 'cat ~/logs.txt';
+        return hasOwn(VFS, `${cwd}/logs.txt`) ? 'cat logs.txt' : 'cat ~/logs.txt';
       case 'roadmap':
-        return VFS[`${cwd}/roadmap.md`] ? 'cat roadmap.md' : 'cat ~/roadmap.md';
+        return hasOwn(VFS, `${cwd}/roadmap.md`) ? 'cat roadmap.md' : 'cat ~/roadmap.md';
       case 'contact':
         return `cat ${formatPathForCwd(`${PORTFOLIO_ABS}/contact.txt`, cwd)}`;
       case 'clear':
@@ -997,17 +1049,20 @@
   // ------------------------------------------------------------
   // Shell Lexer & Operator Parser
   // ------------------------------------------------------------
-  function findHtmlTagEnd(input, ltIndex) {
+  function findHtmlTagEnd(input, ltIndex, maxGtIndex) {
     // Only treat as an HTML/XML tag if '<' is immediately followed by a letter, '!', or '/'
+    if (ltIndex >= maxGtIndex) return -1;
     const next = input[ltIndex + 1];
     if (!next || !/[a-zA-Z!/]/.test(next)) return -1;
     let quote = null;
-    for (let i = ltIndex + 1; i < input.length; i++) {
+    for (let i = ltIndex + 1; i <= maxGtIndex; i++) {
       const ch = input[i];
       if (quote) {
         if (ch === quote) quote = null;
       } else if (ch === '"' || ch === "'") {
         quote = ch;
+      } else if (ch === '<') {
+        return -1;
       } else if (ch === '>') {
         return i;
       }
@@ -1022,29 +1077,32 @@
     // Pre-scan for HTML tag closing '>' indices outside quotes so
     // `echo <script>alert(1)</script>` and `echo <b>test</b>` stay literal text
     const literalGtIndices = new Set();
-    let scanQuote = null;
-    for (let i = 0; i < trimmed.length; i++) {
-      const ch = trimmed[i];
-      if (scanQuote) {
-        if (scanQuote === '"' && ch === '\\' && i + 1 < trimmed.length) {
-          i += 1;
-        } else if (ch === scanQuote) {
-          scanQuote = null;
+    const lastGtIndex = trimmed.lastIndexOf('>');
+    if (lastGtIndex !== -1) {
+      let scanQuote = null;
+      for (let i = 0; i < lastGtIndex; i++) {
+        const ch = trimmed[i];
+        if (scanQuote) {
+          if (scanQuote === '"' && ch === '\\' && i + 1 < trimmed.length) {
+            i += 1;
+          } else if (ch === scanQuote) {
+            scanQuote = null;
+          }
+          continue;
         }
-        continue;
-      }
-      if (ch === '\\' && i + 1 < trimmed.length) {
-        i += 1;
-        continue;
-      }
-      if (ch === '"' || ch === "'") {
-        scanQuote = ch;
-        continue;
-      }
-      if (ch === '<') {
-        const gtIdx = findHtmlTagEnd(trimmed, i);
-        if (gtIdx !== -1) {
-          literalGtIndices.add(gtIdx);
+        if (ch === '\\' && i + 1 < trimmed.length) {
+          i += 1;
+          continue;
+        }
+        if (ch === '"' || ch === "'") {
+          scanQuote = ch;
+          continue;
+        }
+        if (ch === '<') {
+          const gtIdx = findHtmlTagEnd(trimmed, i, lastGtIndex);
+          if (gtIdx !== -1) {
+            literalGtIndices.add(gtIdx);
+          }
         }
       }
     }
@@ -1179,14 +1237,14 @@
   }
 
   function expandEnvVars(str) {
-    const vars = {
+    const vars = Object.assign(Object.create(null), {
       SHELL: '/usr/bin/zsh',
       USER: 'divyanshu',
       HOME: HOME_ABS,
       PWD: cwdAbs,
       OLDPWD: oldPwdAbs || cwdAbs
-    };
-    return str.replace(/\$(SHELL|USER|HOME|PWD|OLDPWD)\b/g, (_, name) => vars[name]);
+    });
+    return str.replace(/\$(SHELL|USER|HOME|PWD|OLDPWD)\b/g, (_, name) => (hasOwn(vars, name) ? vars[name] : ''));
   }
 
   // ------------------------------------------------------------
@@ -1307,7 +1365,7 @@
         return res.html;
       }
       if (VFS[resolved] && VFS[resolved].type === 'dir') {
-        return `<div class="c-muted" style="margin-top:4px;">${escapeHtml(rawTarget)}:</div>${res.html}`;
+        return `<div class="c-muted ls-target-header">${escapeHtml(rawTarget)}:</div>${res.html}`;
       }
       return res.html;
     });
@@ -1375,7 +1433,7 @@
       parts.push(node.render());
     }
 
-    return { ok: allOk, nav: lastNav, html: parts.join('<div style="height:12px;"></div>') };
+    return { ok: allOk, nav: lastNav, html: parts.join('<div class="cat-spacer"></div>') };
   }
 
   function handleCd(args, originAbs) {
@@ -1538,7 +1596,7 @@
 
   const READ_ONLY_CMDS = new Set(['touch', 'mkdir', 'rm', 'mv', 'cp', 'chmod', 'chown']);
 
-  const SIMPLE_COMMANDS = {
+  const SIMPLE_COMMANDS = Object.assign(Object.create(null), {
     help: { nav: null, run: renderHelp },
     whoami: { nav: 'about', run: renderWhoami },
     projects: { nav: 'projects', run: () => renderProjects() },
@@ -1586,7 +1644,7 @@
       nav: null,
       run: () => `<div class="msg-splash">Session closed... just kidding. Reload or type ${cliLink('help')} to stay.</div>`
     }
-  };
+  });
 
   function runSingleSegment(tokens) {
     const cmd = (tokens[0]?.value || '').toLowerCase();
@@ -1644,7 +1702,7 @@
       return { ok: false, html: `<div class="msg-error">No manual entry for <span class="err-cmd">${escapeHtml(args[0])}</span></div>` };
     }
 
-    const simple = SIMPLE_COMMANDS[cmd];
+    const simple = hasOwn(SIMPLE_COMMANDS, cmd) ? SIMPLE_COMMANDS[cmd] : null;
     if (simple) {
       if (simple.clear) {
         return { ok: true, clear: true, nav: null, html: '' };
@@ -1663,8 +1721,20 @@
   }
 
   function executeCommand(rawInput) {
-    const trimmed = String(rawInput ?? '').trim();
+    const rawStr = String(rawInput ?? '');
     const originDir = formatPromptDir(cwdAbs);
+
+    if (rawStr.length > MAX_INPUT_LENGTH) {
+      const preview = sanitizeTerminalInput(rawStr.slice(0, 120)).trim();
+      appendBlock(
+        `${preview}…`,
+        `<div class="msg-error">zsh: input too long (max ${MAX_INPUT_LENGTH} characters).</div>`,
+        { dir: originDir }
+      );
+      return;
+    }
+
+    const trimmed = sanitizeTerminalInput(rawStr).trim();
 
     if (!trimmed) {
       appendBlock('', '', { echo: true, dir: originDir });
@@ -1674,9 +1744,7 @@
     const parsed = parseShellLine(trimmed);
 
     if (parsed.unsupported) {
-      if (history[history.length - 1] !== trimmed) history.push(trimmed);
-      historyIndex = history.length;
-      draftInput = '';
+      pushHistory(trimmed);
       appendBlock(
         trimmed,
         `<div class="msg-error">zsh: unsupported shell operator '<span class="err-cmd">${escapeHtml(parsed.unsupported)}</span>' — pipes and redirects are not supported in this interactive terminal.</div>`,
@@ -1686,9 +1754,7 @@
     }
 
     if (parsed.error) {
-      if (history[history.length - 1] !== trimmed) history.push(trimmed);
-      historyIndex = history.length;
-      draftInput = '';
+      pushHistory(trimmed);
       appendBlock(trimmed, `<div class="msg-error">${escapeHtml(parsed.error)}</div>`, { dir: originDir });
       return;
     }
@@ -1699,17 +1765,23 @@
       return;
     }
 
+    if (segments.length > MAX_COMMAND_SEGMENTS) {
+      pushHistory(trimmed);
+      appendBlock(
+        trimmed,
+        `<div class="msg-error">zsh: too many chained commands (max ${MAX_COMMAND_SEGMENTS}).</div>`,
+        { dir: originDir }
+      );
+      return;
+    }
+
     // Track history unless single segment is `history -c`
     const isHistoryClear = segments.length === 1
       && (segments[0].tokens[0]?.value || '').toLowerCase() === 'history'
       && (segments[0].tokens.slice(1).some((t) => t.value === '-c' || t.value === '--clear'));
 
     if (!isHistoryClear) {
-      if (history[history.length - 1] !== trimmed) {
-        history.push(trimmed);
-      }
-      historyIndex = history.length;
-      draftInput = '';
+      pushHistory(trimmed);
     }
 
     let cleared = false;
@@ -1744,7 +1816,7 @@
       return;
     }
 
-    appendBlock(trimmed, outputs.join('<div style="height:10px;"></div>'), {
+    appendBlock(trimmed, outputs.join('<div class="cmd-spacer"></div>'), {
       echo: !cleared,
       dir: cleared ? formatPromptDir(cwdAbs) : originDir
     });
@@ -1823,10 +1895,21 @@
     const val = String(rawValue ?? '');
     if (!val) return { prefix: '', matches: [], display: [] };
 
-    // Only complete within the segment after the last `;` or `&&`
-    const chainMatch = val.match(/^(.*(?:;|&&)\s*)([^;&]*)$/);
-    const chainPrefix = chainMatch ? chainMatch[1] : '';
-    const active = chainMatch ? chainMatch[2] : val;
+    // Only complete within the segment after the last `;` or `&&` (linear scan, no ReDoS)
+    let splitEnd = 0;
+    for (let i = 0; i < val.length; i++) {
+      if (val[i] === ';') {
+        splitEnd = i + 1;
+      } else if (val[i] === '&' && val[i + 1] === '&') {
+        splitEnd = i + 2;
+        i += 1;
+      }
+    }
+    while (splitEnd < val.length && /\s/.test(val[splitEnd])) {
+      splitEnd += 1;
+    }
+    const chainPrefix = val.slice(0, splitEnd);
+    const active = val.slice(splitEnd);
 
     // Leading spaces without command
     if (/^\s*$/.test(active)) {
@@ -1850,11 +1933,17 @@
     // Completing an argument
     const cmdName = active.slice(0, firstSpaceIdx).trim().toLowerCase();
     const afterCmd = active.slice(firstSpaceIdx);
-    const trailingSpaceMatch = afterCmd.match(/^(.*\s)([^\s]*)$/);
-    if (!trailingSpaceMatch) return { prefix: '', matches: [], display: [] };
+    let lastSpaceIdx = -1;
+    for (let i = afterCmd.length - 1; i >= 0; i--) {
+      if (/\s/.test(afterCmd[i])) {
+        lastSpaceIdx = i;
+        break;
+      }
+    }
+    if (lastSpaceIdx === -1) return { prefix: '', matches: [], display: [] };
 
-    const beforeArg = `${chainPrefix}${active.slice(0, firstSpaceIdx)}${trailingSpaceMatch[1]}`;
-    const partial = trailingSpaceMatch[2];
+    const beforeArg = `${chainPrefix}${active.slice(0, firstSpaceIdx)}${afterCmd.slice(0, lastSpaceIdx + 1)}`;
+    const partial = afterCmd.slice(lastSpaceIdx + 1);
 
     if (cmdName === 'theme') {
       const options = ['list', ...THEMES.map((t) => t.id), 'latte', 'mocha'];
@@ -2003,8 +2092,45 @@
     executeCommand(val);
   });
 
+  commandInput.addEventListener('paste', (e) => {
+    const pastedRaw = e.clipboardData ? e.clipboardData.getData('text/plain') : null;
+    if (pastedRaw === null) return;
+    e.preventDefault();
+    cancelTyping();
+
+    const current = commandInput.value;
+    const start = typeof commandInput.selectionStart === 'number'
+      ? commandInput.selectionStart
+      : current.length;
+    const end = typeof commandInput.selectionEnd === 'number'
+      ? commandInput.selectionEnd
+      : start;
+
+    const before = sanitizeTerminalInput(current.slice(0, start));
+    const after = sanitizeTerminalInput(current.slice(end));
+    const remaining = Math.max(0, MAX_INPUT_LENGTH - (before.length + after.length));
+    // Cap pre-sanitisation slice so huge pastes (e.g. 100 KB+) never stall the tab
+    const cleanedPaste = sanitizeTerminalInput(pastedRaw.slice(0, MAX_INPUT_LENGTH * 4)).slice(0, remaining);
+
+    const nextValue = `${before}${cleanedPaste}${after}`.slice(0, MAX_INPUT_LENGTH);
+    const nextCaret = Math.min(before.length + cleanedPaste.length, nextValue.length);
+    commandInput.value = nextValue;
+    commandInput.setSelectionRange(nextCaret, nextCaret);
+    syncPromptDisplay({ markTyping: true });
+  });
+
   commandInput.addEventListener('input', () => {
     cancelTyping();
+    const raw = commandInput.value;
+    const cleaned = sanitizeTerminalInput(raw).slice(0, MAX_INPUT_LENGTH);
+    if (cleaned !== raw) {
+      const caret = typeof commandInput.selectionStart === 'number'
+        ? commandInput.selectionStart
+        : raw.length;
+      const nextPos = Math.min(sanitizeTerminalInput(raw.slice(0, caret)).length, cleaned.length);
+      commandInput.value = cleaned;
+      commandInput.setSelectionRange(nextPos, nextPos);
+    }
     syncPromptDisplay({ markTyping: true });
   });
 

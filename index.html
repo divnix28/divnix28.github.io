@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; base-uri 'self'; form-action 'none';" />
+  <meta name="referrer" content="strict-origin-when-cross-origin" />
   <meta name="description" content="Divyanshu Kumar — Interactive terminal portfolio. Powered by vanilla HTML, CSS, and JavaScript." />
   <meta name="theme-color" content="#13141c" />
   <title>zsh — ~/portfolio | Divyanshu Kumar</title>
@@ -85,6 +87,7 @@
               id="command-input"
               class="command-input"
               name="command"
+              maxlength="2048"
               spellcheck="false"
               autocapitalize="none"
               autocorrect="off"

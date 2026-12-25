@@ -1209,6 +1209,10 @@ body {
   margin: 0;
 }
 
+.log-detail-fix {
+  margin-top: 4px;
+}
+
 .log-fix {
   color: var(--green);
   font-weight: 600;
@@ -1272,6 +1276,30 @@ body {
   flex-wrap: wrap;
   gap: 4px 18px;
   align-items: center;
+}
+
+.ls-row-spaced {
+  margin-bottom: 8px;
+}
+
+.ls-target-header {
+  margin-top: 4px;
+}
+
+.cat-spacer {
+  height: 12px;
+}
+
+.cmd-spacer {
+  height: 10px;
+}
+
+.man-bar-footer {
+  margin-top: 12px;
+}
+
+.theme-option-msg {
+  margin-bottom: 6px;
 }
 
 .ls-long {
@@ -1409,6 +1437,12 @@ body {
   flex-shrink: 0;
   border: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
 }
+
+.theme-option[data-theme-id='tokyo'] .theme-swatch-dot { background: #7aa2f7; }
+.theme-option[data-theme-id='catppuccin'] .theme-swatch-dot { background: #cba6f7; }
+.theme-option[data-theme-id='gruvbox'] .theme-swatch-dot { background: #fabd2f; }
+.theme-option[data-theme-id='catppuccin-latte'] .theme-swatch-dot { background: #eff1f5; }
+.theme-option[data-theme-id='gruvbox-light'] .theme-swatch-dot { background: #fbf1c7; }
 
 .theme-mode-tag {
   font-size: 10.5px;
