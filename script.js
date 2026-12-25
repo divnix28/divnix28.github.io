@@ -252,7 +252,7 @@
 
   const FASTFETCH_SPECS = [
     ['Base', 'VIT Bhopal'],
-    ['OS', 'Linux Mint 22 (Cinnamon on Wayland)'],
+    ['OS', 'Linux Mint 27 (Adrien) · Cinnamon on Wayland'],
     ['Terminal', 'Tilix'],
     ['Shell', 'Zsh + Starship'],
     ['Editor / TUI', 'Neovim'],
@@ -322,7 +322,7 @@
     {
       tag: 'WAYLAND',
       title: 'Cinnamon on Wayland + Xwayland scaling quirks',
-      body: 'Switched to the experimental Cinnamon Wayland session on Linux Mint 22 and noticed blurry rendering in a few legacy Xwayland apps.',
+      body: 'Switched to the experimental Cinnamon Wayland session on Linux Mint 27 (Adrien) and noticed blurry rendering in a few legacy Xwayland apps.',
       fix: 'Fixed by auditing app flags for native Wayland support and tuning fractional/DPI scaling cleanly inside Tilix and GTK settings.'
     },
     {
@@ -464,7 +464,7 @@
 
   function renderConfig() {
     const rows = [
-      ['Distro', 'Linux Mint 22'],
+      ['Distro', 'Linux Mint 27 (Adrien)'],
       ['Desktop / Session', 'Cinnamon on Wayland'],
       ['Terminal Emulator', 'Tilix'],
       ['Shell & Prompt', 'Zsh + Starship'],
@@ -504,7 +504,7 @@
   function renderSkills() {
     const langs = ['C', 'C++', 'Java', 'Python', 'MySQL', 'HTML', 'CSS', 'JavaScript', 'Data Structures'];
     const tools = ['git', 'lazygit', 'rg', 'fd', 'fzf', 'zoxide', 'yazi', 'bat', 'eza'];
-    const env = ['Linux Mint 22', 'Zsh', 'Starship', 'Neovim', 'Tilix'];
+    const env = ['Linux Mint 27 (Adrien)', 'Zsh', 'Starship', 'Neovim', 'Tilix'];
 
     const chips = (arr, cls) => arr.map((x) => `<span class="skill-chip ${cls}">${escapeHtml(x)}</span>`).join('');
 
@@ -610,7 +610,7 @@
         </div>
         <div class="man-section">
           <div class="man-heading">SYNOPSIS</div>
-          <div class="man-body"><strong>divyanshu</strong> [--shell zsh] [--editor nvim] [--os linux-mint-22]</div>
+          <div class="man-body"><strong>divyanshu</strong> [--shell zsh] [--editor nvim] [--os linux-mint-27-adrien]</div>
         </div>
         <div class="man-section">
           <div class="man-heading">DESCRIPTION</div>
@@ -1117,7 +1117,7 @@
       if (args.includes('-a') || args.includes('--all')) {
         appendBlock(
           trimmed,
-          `<div class="pre-line">Linux divyanshu-hp 7.0.0-56-generic #56-Ubuntu SMP PREEMPT_DYNAMIC Mon Dec  7 15:38:14 UTC 2026 x86_64 GNU/Linux</div>`,
+          `<div class="pre-line">Linux divyanshu-hp 7.0.0-56-generic #56-Ubuntu SMP PREEMPT_DYNAMIC ${escapeHtml(formatLinuxDate(new Date()))} x86_64 GNU/Linux</div>`,
           { dir: originDir }
         );
       } else {
